@@ -81,3 +81,10 @@ Dead weight from earlier failed attempts at serving HTML directly from Supabase 
 - If a data source isn't connected, say so plainly rather than guessing.
 - Prefer local files and markdown for state (`case-files.md`, `patrol-log.md`, etc.) unless the user wires up real connectors — this keeps everything inspectable and version-controllable. `index.html` is a client-only static page, so CASE FILES currently uses browser localStorage as the closest equivalent; move it to a real markdown file or connector once a backend/local script is in place.
 - Update this file as the setup evolves; it's the single source of truth for how the Batcomputer behaves.
+
+
+## Attendance security and payroll review — 2026-12-01
+
+The current manager frontend was verified at `attendance/gerente/index.html`; it does not use the obsolete command_center views. Supabase security hardening was applied to both legacy views (security_invoker, direct anon/authenticated access revoked), the unused command_center_tasks table/policy, and public execution of the rls_auto_enable event-trigger function. Backend access was preserved and the selected critical/warning advisories cleared. This did not change payroll data. The intentionally unauthenticated attendance-feed still requires a separate access review; clearing the legacy-view advisories alone does not secure every endpoint.
+
+The paid weekends/holidays, one-hour overtime rule, current cutoff, HE exclusions, and vestigial extra_sessions are intentional established behavior from the notes above. Preserve them. A proposed server-calculated payroll snapshot/closure update is in `attendance/payroll-updates/`, with matching frontend edits. It is draft, NOT deployed: SQL/Edge Function/browser integration checks were interrupted by loss of the computer connection. See its README before applying or merging. Snapshot records protect confirmed reports after employee deactivation; previously unconfirmed historical payrolls are not reconstructed by this draft. Loan repayment accounting and missing-checkout corrections remain separate follow-up work.
