@@ -62,6 +62,17 @@ assert.equal((await request('dashboard',{},'wrong')).status,401);
 assert.equal((await request('unknown')).status,400);
 const range={startDate:'2026-11-16',endDate:'2026-11-30'};
 const report=await request('quincena_report',range);assert.equal(report.status,200);assert.equal(report.body.summary.totalDays,5);assert.equal(report.body.summary.totalPay,2200);
+// Exercise the original raw-report loader together with manual-resolution validation.
+const missingRow={id:'synthetic-missing',employee_id:employee.id,work_date:'2026-11-25',check_in:'2026-11-25T12:00:00Z',check_out:null};
+tables.attendance_sessions.push(missingRow);
+let pending=await request('quincena_report',range);assert.ok(pending.body.issues.some(x=>x.code==='INCOMPLETE_ATTENDANCE'));
+assert.equal((await request('confirm_quincena',{...range,expectedFingerprint:'stable'})).status,409);assert.equal(rpcCalls,0);
+tables.quincena_additions.push({employee_id:employee.id,work_date:'2026-11-25',reason:'Synthetic approved paid day'});
+let resolved=await request('quincena_report',range);assert.equal(resolved.status,200);assert.equal(resolved.body.employeeTotals[0].inc,0);assert.equal(resolved.body.employeeTotals[0].resolvedInc,1);assert.equal(resolved.body.summary.totalDays,6);assert.equal(resolved.body.summary.totalPay,2600);assert.ok(!resolved.body.issues.some(x=>x.code==='INCOMPLETE_ATTENDANCE'));
+assert.equal(resolved.body.attendance.find(x=>x.id==='synthetic-missing').check_out,null);assert.equal(missingRow.check_out,null);
+missingRow.check_out='2026-11-25T18:00:00Z';
+let completed=await request('quincena_report',range);assert.equal(completed.body.summary.totalPay,2600);assert.equal(completed.body.attendance.filter(x=>x.work_date==='2026-11-25').length,1);
+tables.attendance_sessions.pop();tables.quincena_additions.pop();
 assert.equal((await request('confirm_quincena',range)).status,409);
 assert.equal((await request('confirm_quincena',{...range,expectedFingerprint:'stale'})).status,409);assert.equal(rpcCalls,0);
 const saved=await request('confirm_quincena',{...range,expectedFingerprint:'stable',totalPay:0,totalDays:999,employeeCount:999});
