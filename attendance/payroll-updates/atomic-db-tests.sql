@@ -41,9 +41,10 @@ BEGIN
  END;
  IF public.test_mutation_state() IS DISTINCT FROM old_state THEN RAISE EXCEPTION 'Stale PIN modified data'; END IF;
  SELECT jsonb_agg(jsonb_build_object('id',id,'pin_salt',pin_salt,'pin_hash',pin_hash) ORDER BY id) INTO snap FROM public.employees WHERE active;
- result=public.manager_apply_change('add_employee',jsonb_build_object('name','Synthetic new employee','start','06:00','end','12:00','pin_salt',repeat('s',24),'pin_hash',repeat('n',44),'pinSnapshot',snap));
+ result=public.manager_apply_change('add_employee',jsonb_build_object('name','Synthetic new employee','hireDate','1999-01-01','start','06:00','end','12:00','pin_salt',repeat('s',24),'pin_hash',repeat('n',44),'pinSnapshot',snap));
  new_id=(result->'employee'->>'id')::uuid;
- IF result->'employee' ? 'pin_hash' OR result->'employee'->>'employee_code'<>'E001' THEN RAISE EXCEPTION 'New employee response mismatch'; END IF;
+ IF result->'employee' ? 'pin_hash' OR result->'employee'->>'employee_code'<>'E001' OR result->'employee'->>'hire_date'<>'1999-01-01' THEN RAISE EXCEPTION 'New employee response mismatch'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.audit_log WHERE employee_id=new_id AND metadata->>'hire_date'='1999-01-01') THEN RAISE EXCEPTION 'Hire date missing from creation audit';END IF;
  PERFORM public.manager_apply_change('delete_employee',jsonb_build_object('employeeId',new_id));
  IF (SELECT active FROM public.employees WHERE id=new_id) THEN RAISE EXCEPTION 'Deactivation failed'; END IF;
  SELECT count(*) INTO n FROM public.audit_log;

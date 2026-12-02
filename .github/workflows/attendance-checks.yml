@@ -36,3 +36,6 @@ jobs:
           node attendance/payroll-updates/mutation-tests.mjs supabase/functions/manager-api/index.ts
           node attendance/payroll-updates/feed-tests.mjs
           node attendance/payroll-updates/manager-ui-tests.mjs
+          node attendance/payroll-updates/export-tests.mjs
+          node attendance/payroll-updates/kiosk-tests.mjs
+          node attendance/payroll-updates/attendance-backend-tests.mjs

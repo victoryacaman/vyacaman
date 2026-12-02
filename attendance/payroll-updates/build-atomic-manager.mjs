@@ -33,16 +33,7 @@ export function patchAtomicManager(source) {
     return json(await applyManagerChange(sb,action,{employeeId}));
   }
 `;
-  replacements.add_employee = `  if(action==='add_employee'){
-    const name=String(body.name||'').trim(),pin=String(body.pin||''),start=String(body.start||'08:00'),end=String(body.end||'17:00');
-    if(!name||!/^\\d{4,6}$/.test(pin))return json({error:'Nombre y PIN de 4–6 dígitos requeridos'},400);
-    const state=await pinAssignmentState(sb,pin);
-    if(state.used)return json({error:'Ese PIN ya está asignado a otro empleado.'},409);
-    const salt=btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))),hash=await pbkdf(pin,salt);
-    const data=await applyManagerChange(sb,action,{name,start,end,pin_salt:salt,pin_hash:hash,pinSnapshot:state.snapshot});
-    return json({...data,pinAssigned:pin});
-  }
-`;
+  replacements.add_employee = "  if(action==='add_employee'){\n    const name=String(body.name||'').trim(),pin=String(body.pin||''),start=String(body.start||''),end=String(body.end||''),hireDate=String(body.hireDate||'');\n    if(!name||name.length>150||!/^\\d{4,6}$/.test(pin))return json({error:'Nombre de hasta 150 caracteres y PIN de 4\u20136 d\u00edgitos requeridos'},400);\n    if(!validDate(hireDate))return json({error:'Selecciona la fecha oficial de ingreso. Si no ves el campo, actualiza la p\u00e1gina.'},400);\n    if(!/^(?:[01]\\d|2[0-3]):[0-5]\\d$/.test(start)||!/^(?:[01]\\d|2[0-3]):[0-5]\\d$/.test(end)||start===end)return json({error:'Ingresa horas de entrada y salida v\u00e1lidas y diferentes.'},400);\n    const state=await pinAssignmentState(sb,pin);\n    if(state.used)return json({error:'Ese PIN ya est\u00e1 asignado a otro empleado.'},409);\n    const salt=btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))),hash=await pbkdf(pin,salt);\n    const data=await applyManagerChange(sb,action,{name,start,end,hireDate,pin_salt:salt,pin_hash:hash,pinSnapshot:state.snapshot});\n    return json({...data,pinAssigned:pin});\n  }\n";
   replacements.change_pin = `  if(action==='change_pin'){
     const employeeId=String(body.employeeId||''),pin=String(body.pin||'');
     if(!employeeId||!/^\\d{4,6}$/.test(pin))return json({error:'Selecciona un empleado e ingresa un PIN de 4–6 dígitos.'},400);
@@ -53,6 +44,7 @@ export function patchAtomicManager(source) {
     return json({...data,pinAssigned:pin});
   }
 `;
+  source = source.replace(/function validDate\(s:string\).*\n/, "function validDate(s:string){if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(s))return false;const d=new Date(s+'T00:00:00Z');return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===s}\n");
   const matches = [...source.matchAll(/\n  if\(action==='([^']+)'\)\{/g)];
   const last = source.indexOf("\n  return json({error:'Acción inválida'},400);");
   if (last < 0) throw Error('Missing final action boundary');

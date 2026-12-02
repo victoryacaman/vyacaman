@@ -12,7 +12,7 @@ async function pinAssignmentState(sb:any,pin:string,excludeId?:string){
 }
 
 function dateHN(){return new Intl.DateTimeFormat('en-CA',{timeZone:'America/Tegucigalpa',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())}
-function validDate(s:string){return /^\d{4}-\d{2}-\d{2}$/.test(s)&&!Number.isNaN(Date.parse(s+'T00:00:00Z'))}
+function validDate(s:string){if(!/^\d{4}-\d{2}-\d{2}$/.test(s))return false;const d=new Date(s+'T00:00:00Z');return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===s}
 function daysInclusive(a:string,b:string){return Math.floor((Date.parse(b+'T00:00:00Z')-Date.parse(a+'T00:00:00Z'))/86400000)+1}
 
 // --- Brute-force throttle on manager passcode guesses (auth_attempts table, service_role only) ---
@@ -264,12 +264,14 @@ Deno.serve(async req=>{
   }
 
   if(action==='add_employee'){
-    const name=String(body.name||'').trim(),pin=String(body.pin||''),start=String(body.start||'08:00'),end=String(body.end||'17:00');
-    if(!name||!/^\d{4,6}$/.test(pin))return json({error:'Nombre y PIN de 4–6 dígitos requeridos'},400);
+    const name=String(body.name||'').trim(),pin=String(body.pin||''),start=String(body.start||''),end=String(body.end||''),hireDate=String(body.hireDate||'');
+    if(!name||name.length>150||!/^\d{4,6}$/.test(pin))return json({error:'Nombre de hasta 150 caracteres y PIN de 4–6 dígitos requeridos'},400);
+    if(!validDate(hireDate))return json({error:'Selecciona la fecha oficial de ingreso. Si no ves el campo, actualiza la página.'},400);
+    if(!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(start)||!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(end)||start===end)return json({error:'Ingresa horas de entrada y salida válidas y diferentes.'},400);
     const state=await pinAssignmentState(sb,pin);
     if(state.used)return json({error:'Ese PIN ya está asignado a otro empleado.'},409);
     const salt=btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))),hash=await pbkdf(pin,salt);
-    const data=await applyManagerChange(sb,action,{name,start,end,pin_salt:salt,pin_hash:hash,pinSnapshot:state.snapshot});
+    const data=await applyManagerChange(sb,action,{name,start,end,hireDate,pin_salt:salt,pin_hash:hash,pinSnapshot:state.snapshot});
     return json({...data,pinAssigned:pin});
   }
 

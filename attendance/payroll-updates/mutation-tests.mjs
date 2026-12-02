@@ -25,7 +25,7 @@ const common={employeeId:employee.id,workDate:'2000-01-04',reason:'Synthetic rea
 for(const [action,fields]of[
  ['set_daily_salary',{dailySalary:400}],['set_overtime_rate',{overtimeRate:300}],['set_loan_amount',{loanAmount:0}],
  ['set_hire_date',{hireDate:'1999-01-01'}],['delete_employee',{}],['set_quincena_exclusion',{}],['clear_quincena_exclusion',{}],
- ['set_quincena_addition',{}],['set_ot_exclusion',{}],['clear_ot_exclusion',{}],['add_employee',{name:'Synthetic new employee',pin:'2222',start:'06:00',end:'12:00'}],['change_pin',{pin:'2222'}]
+ ['set_quincena_addition',{}],['set_ot_exclusion',{}],['clear_ot_exclusion',{}],['add_employee',{name:'Synthetic new employee',pin:'2222',start:'06:00',end:'12:00',hireDate:'2000-01-01'}],['change_pin',{pin:'2222'}]
 ]){
  calls=[];const result=await request(action,{...common,...fields});assert.equal(result.status,200,action);assert.equal(calls.length,1,action+' uses one transaction RPC');assert.equal(calls[0].p_action,action);
  if(action==='add_employee'||action==='change_pin'){
@@ -33,7 +33,13 @@ for(const [action,fields]of[
  }
  console.log('PASS atomic API route '+action);
 }
-calls=[];assert.equal((await request('add_employee',{name:'Synthetic duplicate',pin:'1111'})).status,409);assert.equal(calls.length,0);
+calls=[];assert.equal((await request('add_employee',{name:'Synthetic duplicate',pin:'1111',start:'06:00',end:'12:00',hireDate:'2000-01-01'})).status,409);assert.equal(calls.length,0);
+const validNew={name:'Synthetic new employee',pin:'2222',start:'06:00',end:'12:00',hireDate:'2000-01-01'};
+for(const fields of [{hireDate:''},{hireDate:'2026-02-30'},{start:'25:00'},{end:'06:00'},{name:'x'.repeat(151)}]){
+ assert.equal((await request('add_employee',{...validNew,...fields})).status,400);assert.equal(calls.length,0);
+}
+assert.equal((await request('set_hire_date',{...common,hireDate:'2026-02-30'})).status,400);assert.equal(calls.length,0);
+assert.equal((await request('set_daily_salary',{...common,dailySalary:100,effectiveFrom:'2026-02-30'})).status,400);assert.equal(calls.length,0);
 assert.equal((await request('set_daily_salary',{...common,dailySalary:0})).status,400);assert.equal(calls.length,0);
 assert.equal((await request('set_loan_amount',{...common,loanAmount:-1})).status,400);assert.equal(calls.length,0);
 assert.equal((await request('delete_employee',common,'wrong')).status,401);assert.equal(calls.length,0);
