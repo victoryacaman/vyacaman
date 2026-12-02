@@ -1,0 +1,26 @@
+import assert from 'node:assert/strict';
+import{readFileSync}from'node:fs';
+import{EMPLOYMENT_VERSION,withinEmployment,selectEmploymentPeriod,employmentIssuesFor}from'./employment-policy.js';
+const support=readFileSync(new URL('./payroll-support.js',import.meta.url),'utf8');
+const calculate=new Function('report',support+';return calculatePayroll(report);');
+const employee={id:'synthetic-current',name:'Synthetic employee',employee_code:'TEST',active:true,hire_date:'2026-11-01',schedule_start:'06:00',schedule_end:'12:00'};
+const former={...employee,id:'synthetic-former',active:false,employment_end_date:'2026-11-20'};
+let count=0;function check(name,fn){fn();count++;console.log('PASS '+name)}
+check('inactive employee with verified overlapping dates is included',()=>{const r=selectEmploymentPeriod([former],'2026-11-16','2026-11-30');assert.equal(r.employees[0].id,former.id);assert.equal(r.historicalReview.length,0)});
+check('last official day is inclusive and the next day is excluded',()=>{assert.equal(withinEmployment(former,'2026-11-20'),true);assert.equal(withinEmployment(former,'2026-11-21'),false);assert.equal(withinEmployment(former,'2026-10-31'),false)});
+check('former employees ending before the period are excluded',()=>assert.equal(selectEmploymentPeriod([former],'2026-11-21','2026-11-30').employees.length,0));
+check('future hires are excluded from earlier periods',()=>assert.equal(selectEmploymentPeriod([{...employee,hire_date:'2026-12-03'}],'2026-11-16','2026-11-30').employees.length,0));
+check('inactive unknown end dates remain unresolved without any observed activity',()=>{const r=selectEmploymentPeriod([{...former,employment_end_date:null}],'2026-12-01','2026-12-15');assert.equal(r.employees.length,0);assert.equal(r.historicalReview.length,1)});
+check('unknown hire and end dates do not create assumed payroll',()=>{const r=selectEmploymentPeriod([{...former,hire_date:null,employment_end_date:null}],'2026-12-01','2026-12-15');assert.equal(r.employees.length,0);assert.equal(r.historicalReview.length,1)});
+check('known end before period is sufficient to exclude unknown-hire legacy staff',()=>{const r=selectEmploymentPeriod([{...former,hire_date:null}],'2026-12-01','2026-12-15');assert.equal(r.employees.length,0);assert.equal(r.historicalReview.length,0)});
+check('equal names never merge separate employee identities',()=>{const r=selectEmploymentPeriod([employee,{...former,name:employee.name}],'2026-11-16','2026-11-30');assert.equal(r.employees.length,2);assert.notEqual(r.employees[0].id,r.employees[1].id)});
+const make=()=>({startDate:'2026-11-16',endDate:'2026-11-30',employees:[former],attendance:[{employee_id:former.id,work_date:'2026-11-20',check_in:'2026-11-20T12:00:00Z',check_out:'2026-11-20T18:00:00Z'},{employee_id:former.id,work_date:'2026-11-21',check_in:'2026-11-21T12:00:00Z',check_out:'2026-11-21T18:00:00Z',synthetic:true,employmentExcluded:true}],salaryRates:[{employee_id:former.id,effective_from:'2026-01-01',daily_salary:400}],loans:[{employee_id:former.id,effective_from:'2026-01-01',loan_amount:100}],overtimeRates:[]});
+check('pay stops at the official last day without prorating the recurring deduction',()=>{const r=calculate(make()).employeeTotals[0];assert.deepEqual([r.days,r.base,r.loan,r.total],[1,400,100,300])});
+check('employment filtering also protects calculations without a precomputed flag',()=>{const r=make();delete r.attendance[1].employmentExcluded;assert.equal(calculate(r).employeeTotals[0].days,1)});
+check('records outside official dates are preserved and flagged once per employee/date',()=>{const r=make(),before=JSON.stringify(r);const issues=employmentIssuesFor(r.employees,r.attendance,[{employee_id:former.id,work_date:'2026-11-21'}],[]);assert.equal(issues.length,1);assert.equal(issues[0].code,'OUTSIDE_EMPLOYMENT_DATES');assert.equal(JSON.stringify(r),before)});
+check('explicit day exclusion resolves the outside-date review item',()=>{const r=make();assert.equal(employmentIssuesFor(r.employees,r.attendance,[],[{employee_id:former.id,work_date:'2026-11-21'}]).length,0)});
+check('missing hire date still blocks a dated former employee',()=>{const r=make();r.employees=[{...former,hire_date:null}];assert.ok(calculate(r).issues.some(i=>i.code==='MISSING_HIRE_DATE'))});
+check('uncertain inactive dates remain an approval warning',()=>{const r=make();r.historicalReview=[{...former,employment_end_date:null}];assert.ok(calculate(r).issues.some(i=>i.code==='INACTIVE_ATTENDANCE_REVIEW'))});
+const backend=readFileSync(new URL('../../supabase/functions/manager-api/index.ts',import.meta.url),'utf8');
+check('backend embeds the canonical eligibility policy',()=>{const policy=readFileSync(new URL('./employment-policy.js',import.meta.url),'utf8').replace(/export \{[^}]+\};?\s*$/,'');assert.ok(backend.includes(policy));assert.ok(backend.includes('employmentVersion:EMPLOYMENT_VERSION'));assert.equal(EMPLOYMENT_VERSION,'employment-dates-v1')});
+console.log(count+' employment-date policy cases passed with synthetic records.');

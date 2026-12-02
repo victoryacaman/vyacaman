@@ -2,7 +2,7 @@
 BEGIN;
 SET LOCAL lock_timeout='3s';
 SET LOCAL statement_timeout='30s';
-CREATE FUNCTION public.attendance_apply_action(p_employee_id uuid,p_action text)
+CREATE OR REPLACE FUNCTION public.attendance_apply_action(p_employee_id uuid,p_action text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,public AS $body$
 DECLARE
  employee public.employees%ROWTYPE; regular public.attendance_sessions%ROWTYPE; extra public.extra_sessions%ROWTYPE;
@@ -15,6 +15,8 @@ BEGIN
  SELECT * INTO employee FROM public.employees WHERE id=p_employee_id FOR UPDATE;
  IF NOT FOUND OR NOT employee.active THEN RAISE EXCEPTION 'Empleado inactivo o no encontrado.' USING ERRCODE='P0001'; END IF;
  stamp=clock_timestamp();day=(stamp AT TIME ZONE 'America/Tegucigalpa')::date;
+ IF employee.hire_date IS NOT NULL AND day<employee.hire_date THEN RAISE EXCEPTION 'La fecha oficial de ingreso aún no ha llegado.' USING ERRCODE='P0001';END IF;
+ IF employee.employment_end_date IS NOT NULL AND day>employee.employment_end_date THEN RAISE EXCEPTION 'La fecha actual es posterior al último día oficial registrado.' USING ERRCODE='P0001';END IF;
  IF p_action IN ('clock_in','clock_out') THEN
   SELECT * INTO regular FROM public.attendance_sessions WHERE employee_id=p_employee_id AND work_date=day FOR UPDATE;
   IF p_action='clock_in' THEN

@@ -45,7 +45,7 @@ BEGIN
  new_id=(result->'employee'->>'id')::uuid;
  IF result->'employee' ? 'pin_hash' OR result->'employee'->>'employee_code'<>'E001' OR result->'employee'->>'hire_date'<>'1999-01-01' THEN RAISE EXCEPTION 'New employee response mismatch'; END IF;
  IF NOT EXISTS(SELECT 1 FROM public.audit_log WHERE employee_id=new_id AND metadata->>'hire_date'='1999-01-01') THEN RAISE EXCEPTION 'Hire date missing from creation audit';END IF;
- PERFORM public.manager_apply_change('delete_employee',jsonb_build_object('employeeId',new_id));
+ PERFORM public.manager_apply_change('delete_employee',jsonb_build_object('employeeId',new_id,'endDate','1999-01-10'));
  IF (SELECT active FROM public.employees WHERE id=new_id) THEN RAISE EXCEPTION 'Deactivation failed'; END IF;
  SELECT count(*) INTO n FROM public.audit_log;
  IF n<>13 THEN RAISE EXCEPTION 'Expected one audit per successful edit: got %',n; END IF;
@@ -72,9 +72,9 @@ SET LOCAL ROLE service_role;
 DO $rollback_tests$
 DECLARE e uuid='00000000-0000-0000-0000-000000000001'; operation text; payload jsonb; old_state jsonb; snap jsonb;
 BEGIN
- FOREACH operation IN ARRAY ARRAY['set_daily_salary','set_overtime_rate','set_loan_amount','set_hire_date','delete_employee','add_employee','change_pin','set_quincena_exclusion','clear_quincena_exclusion','set_quincena_addition','set_ot_exclusion','clear_ot_exclusion'] LOOP
+ FOREACH operation IN ARRAY ARRAY['set_daily_salary','set_overtime_rate','set_loan_amount','set_hire_date','set_employment_end_date','delete_employee','add_employee','change_pin','set_quincena_exclusion','clear_quincena_exclusion','set_quincena_addition','set_ot_exclusion','clear_ot_exclusion'] LOOP
   SELECT jsonb_agg(jsonb_build_object('id',id,'pin_salt',pin_salt,'pin_hash',pin_hash) ORDER BY id) INTO snap FROM public.employees WHERE active;
-  payload=jsonb_build_object('employeeId',e,'amount',222,'effectiveFrom','2000-01-01','workDate','2000-01-04','hireDate','1999-01-03',
+  payload=jsonb_build_object('employeeId',e,'amount',222,'effectiveFrom','2000-01-01','workDate','2000-01-04','hireDate','1999-01-03','endDate','1999-12-31',
    'name','Synthetic failure employee','start','06:00','end','12:00','pin_salt',repeat('s',24),'pin_hash',repeat('z',44),'pinSnapshot',snap);
   old_state=public.test_mutation_state();
   BEGIN

@@ -11,7 +11,7 @@ DECLARE
  pin_state jsonb;
 BEGIN
  IF jsonb_typeof(p_data) IS DISTINCT FROM 'object' OR p_action IS NULL OR p_action NOT IN
- ('set_daily_salary','set_overtime_rate','set_loan_amount','set_hire_date','delete_employee','add_employee','change_pin',
+ ('set_daily_salary','set_overtime_rate','set_loan_amount','set_hire_date','set_employment_end_date','delete_employee','add_employee','change_pin',
   'set_quincena_exclusion','clear_quincena_exclusion','set_quincena_addition','set_ot_exclusion','clear_ot_exclusion') THEN
   RAISE EXCEPTION 'Acción o datos inválidos.' USING ERRCODE='P0001';
  END IF;
@@ -59,8 +59,8 @@ BEGIN
    WHEN 'clear_ot_exclusion' THEN target_table='quincena_ot_exclusions';audit_action='HORA_EXTRA_EXCLUSION_REVERTIDA';
   END CASE;
   IF p_action='set_quincena_addition' THEN
-   IF day>(now() AT TIME ZONE 'America/Tegucigalpa')::date OR employee.hire_date IS NULL OR day<employee.hire_date THEN
-    RAISE EXCEPTION 'La fecha debe estar entre el ingreso del empleado y hoy.' USING ERRCODE='P0001';
+   IF day>(now() AT TIME ZONE 'America/Tegucigalpa')::date OR employee.hire_date IS NULL OR day<employee.hire_date OR (employee.employment_end_date IS NOT NULL AND day>employee.employment_end_date) THEN
+    RAISE EXCEPTION 'La fecha debe estar entre el ingreso, el último día oficial y hoy.' USING ERRCODE='P0001';
    END IF;
    IF EXISTS(SELECT 1 FROM public.attendance_sessions WHERE employee_id=member AND work_date=day AND check_out IS NOT NULL) THEN
     RAISE EXCEPTION 'Ya existe un registro real para esta fecha.' USING ERRCODE='P0001';
@@ -78,11 +78,22 @@ BEGIN
  ELSIF p_action='set_hire_date' THEN
   day=(p_data->>'hireDate')::date;
   IF day IS NULL THEN RAISE EXCEPTION 'Fecha de ingreso inválida.' USING ERRCODE='P0001'; END IF;
+  IF employee.employment_end_date IS NOT NULL AND day>employee.employment_end_date THEN RAISE EXCEPTION 'El ingreso no puede ser posterior al último día oficial.' USING ERRCODE='P0001';END IF;
   UPDATE public.employees SET hire_date=day WHERE id=member RETURNING * INTO employee;
   audit_action='FECHA_INGRESO_ACTUALIZADA';audit_metadata=jsonb_build_object('hire_date',day);
+ ELSIF p_action='set_employment_end_date' THEN
+  day=NULLIF(p_data->>'endDate','')::date;
+  IF day IS NOT NULL AND employee.hire_date IS NOT NULL AND day<employee.hire_date THEN RAISE EXCEPTION 'El último día oficial no puede ser anterior al ingreso.' USING ERRCODE='P0001';END IF;
+  audit_metadata=jsonb_build_object('employment_end_date',day,'previous_employment_end_date',employee.employment_end_date);
+  UPDATE public.employees SET employment_end_date=day WHERE id=member RETURNING * INTO employee;
+  audit_action='FECHA_SALIDA_ACTUALIZADA';
  ELSIF p_action='delete_employee' THEN
-  UPDATE public.employees SET active=false WHERE id=member RETURNING * INTO employee;
-  audit_action='EMPLEADO_DESACTIVADO';
+  day=NULLIF(p_data->>'endDate','')::date;
+  IF day IS NULL OR day>(now() AT TIME ZONE 'America/Tegucigalpa')::date OR (employee.hire_date IS NOT NULL AND day<employee.hire_date) THEN
+   RAISE EXCEPTION 'Registra un último día oficial válido que no sea futuro antes de desactivar.' USING ERRCODE='P0001';
+  END IF;
+  UPDATE public.employees SET active=false,employment_end_date=day WHERE id=member RETURNING * INTO employee;
+  audit_action='EMPLEADO_DESACTIVADO';audit_metadata=jsonb_build_object('employment_end_date',day);
  ELSIF p_action='change_pin' THEN
   IF NOT employee.active THEN RAISE EXCEPTION 'Empleado inactivo.' USING ERRCODE='P0001'; END IF;
   UPDATE public.employees SET pin_salt=p_data->>'pin_salt',pin_hash=p_data->>'pin_hash' WHERE id=member RETURNING * INTO employee;
@@ -107,7 +118,7 @@ BEGIN
  IF p_action NOT IN ('clear_quincena_exclusion','clear_ot_exclusion') THEN
   -- Never return PIN salts or hashes, including for employee creation/updates.
   response=response||jsonb_build_object('employee',jsonb_build_object('id',employee.id,'employee_code',employee.employee_code,'name',employee.name,
-   'schedule_start',employee.schedule_start,'schedule_end',employee.schedule_end,'active',employee.active,'hire_date',employee.hire_date));
+   'schedule_start',employee.schedule_start,'schedule_end',employee.schedule_end,'active',employee.active,'hire_date',employee.hire_date,'employment_end_date',employee.employment_end_date));
  END IF;
  IF response_key IS NOT NULL THEN response=response||jsonb_build_object(response_key,changed); END IF;
  IF p_action='set_hire_date' THEN response=response||jsonb_build_object('hireDate',employee.hire_date); END IF;

@@ -39,3 +39,4 @@ jobs:
           node attendance/payroll-updates/export-tests.mjs
           node attendance/payroll-updates/kiosk-tests.mjs
           node attendance/payroll-updates/attendance-backend-tests.mjs
+          node attendance/payroll-updates/employment-tests.mjs

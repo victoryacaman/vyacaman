@@ -4,7 +4,7 @@ import {createContext, Script} from 'node:vm';
 
 const html=readFileSync(new URL('../gerente/index.html',import.meta.url),'utf8');
 const source=html.match(/<script>([\s\S]*?)<\/script>/)[1];
-const employee={id:'synthetic-employee',employee_code:'TEST',name:'Empleado sintético',hire_date:'2026-01-01',schedule_start:'06:00',schedule_end:'12:00'};
+const employee={id:'synthetic-employee',employee_code:'TEST',name:'Empleado sintético',active:true,hire_date:'2026-01-01',schedule_start:'06:00',schedule_end:'12:00'};
 const dashboard={ok:true,date:'2026-12-02',employees:[employee],attendance:[],overtimeRates:[],loans:[]};
 function report(startDate='2026-11-16',endDate='2026-11-30'){
  return {ok:true,startDate,endDate,employees:[employee],attendance:[],salaryRates:[],overtimeRates:[],loans:[],employeeTotals:[{employee_id:employee.id,days:0,base:0,he:0,loan:0,total:0,hh:0,inc:0,current:400}],issues:[],sourceFingerprint:'synthetic',period:{status:'draft'}};
@@ -21,7 +21,7 @@ function fixture(){
  for(const match of html.matchAll(/<([a-z]+)[^>]*\bid="([^"]+)"[^>]*>/g))node(match[2],match[1].toUpperCase(),match[0].match(/\bclass="([^"]*)"/)?.[1]||'');
  nodes.get('month').value='2026-11';nodes.get('period').value='2';
  const context=createContext({console,document,Intl,Date,Number,Map,Set,AbortController,Response,window:{confirm:()=>true},setTimeout:(fn,ms)=>{const id=nextTimer++;timers.set(id,{fn,ms});return id},clearTimeout:id=>timers.delete(id),setInterval:(fn,ms)=>{intervals.push({fn,ms})},requestAnimationFrame:fn=>fn(),fetch:(_url,options)=>new Promise((resolve,reject)=>calls.push({body:JSON.parse(options.body),signal:options.signal,resolve:(data,status=200)=>resolve(new Response(JSON.stringify(data),{status})),reject})),...Object.fromEntries(nodes)});
- new Script(source+`;globalThis.ui={load,logout,quincena,req,addEmp,refresh,csv,planilla,confirmQuincena,invalidateReport,updateControls,tab,state:()=>({R,pass,HIST,reportVersion,dashboardInFlight,changes:changes.size}),seed(r){pass='synthetic-manager';sessionReady=true;R=r;drawQ()},setPass(){pass='synthetic-manager'},setHistory(h){HIST=h},setTab(t){cur=t}};`).runInContext(context);
+ new Script(source+`;globalThis.ui={load,logout,quincena,req,addEmp,render,renderPersonnel,saveEndDate,del,refresh,csv,planilla,confirmQuincena,invalidateReport,updateControls,tab,state:()=>({R,pass,HIST,reportVersion,dashboardInFlight,changes:changes.size,PERSONNEL}),seedPersonnel(p){PERSONNEL=p;renderPersonnel()},seed(r){pass='synthetic-manager';sessionReady=true;R=r;drawQ()},setPass(){pass='synthetic-manager'},setHistory(h){HIST=h},setTab(t){cur=t}};`).runInContext(context);
  return {ui:context.ui,nodes,calls,timers,intervals,listeners,document};
 }
 async function check(name,test){await test();console.log('PASS '+name)}
@@ -101,4 +101,10 @@ await check('new employee sends the selected hire date in the creation request',
  const creating=f.ui.addEmp();assert.equal(f.calls.length,1);assert.equal(f.calls[0].body.hireDate,'2026-12-03');assert.equal(f.calls[0].body.start,'06:00');f.calls[0].resolve({ok:true});await creating;
  assert.equal(f.nodes.get('newHireDate').value,'');assert.match(f.nodes.get('employeeMsg').innerHTML,/Configura su salario diario/);if(f.calls[1]){f.calls[1].resolve(dashboard);await new Promise(r=>setImmediate(r))}
 });
-console.log('16 manager UI request/session regression cases passed; all data and requests are synthetic.');
+await check('personnel filter exposes former staff without adding them to daily totals',async()=>{
+ const f=fixture();f.ui.seedPersonnel([{...employee,active:true},{...employee,id:'synthetic-former',employee_code:'OLD',name:'Synthetic former',active:false}]);f.nodes.get('personnelFilter').value='inactive';f.ui.renderPersonnel();assert.match(f.nodes.get('ebody').innerHTML,/Synthetic former/);assert.ok(!f.nodes.get('ebody').innerHTML.includes('Empleado sintético'));assert.match(f.nodes.get('ebody').innerHTML,/Salida pendiente de revisión/);
+});
+await check('deactivation cannot guess an official last day',async()=>{
+ const f=fixture();f.ui.setPass();f.ui.seedPersonnel([{...employee,active:true}]);await f.ui.del(employee.id);assert.equal(f.calls.length,0);assert.match(f.nodes.get('employeeMsg').innerHTML,/último día oficial/);
+});
+console.log('18 manager UI request/session regression cases passed; all data and requests are synthetic.');

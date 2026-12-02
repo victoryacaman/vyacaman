@@ -37,6 +37,31 @@ async function logAttempt(sb:any,fn:string,ip:string,success:boolean){
   }
 }
 
+const EMPLOYMENT_VERSION='employment-dates-v1';
+function withinEmployment(employee,day){
+ return(!employee.hire_date||day>=employee.hire_date)&&(!employee.employment_end_date||day<=employee.employment_end_date);
+}
+function selectEmploymentPeriod(employees,startDate,endDate){
+ const eligible=[],review=[];
+ for(const employee of employees||[]){
+  if(employee.hire_date&&employee.hire_date>endDate)continue;
+  if(employee.employment_end_date&&employee.employment_end_date<startDate)continue;
+  if(!employee.active&&!employee.employment_end_date){review.push({id:employee.id,name:employee.name,employee_code:employee.employee_code,hire_date:employee.hire_date});continue}
+  eligible.push(employee);
+ }
+ return{employees:eligible,historicalReview:review};
+}
+function employmentIssuesFor(employees,attendance,additions,exclusions){
+ const byId=new Map((employees||[]).map(e=>[e.id,e])),excluded=new Set((exclusions||[]).map(r=>r.employee_id+'|'+r.work_date)),seen=new Set(),issues=[];
+ for(const row of [...attendance||[],...additions||[]]){
+  const employee=byId.get(row.employee_id),key=row.employee_id+'|'+row.work_date;
+  if(!employee||excluded.has(key)||withinEmployment(employee,row.work_date)||seen.has(key))continue;
+  seen.add(key);issues.push({code:'OUTSIDE_EMPLOYMENT_DATES',employeeId:employee.id,employeeName:employee.name,workDate:row.work_date,message:'Hay un registro fuera de las fechas oficiales de empleo. Revisa las fechas o excluye el día antes de confirmar.'});
+ }
+ return issues;
+}
+
+
 // Copied from the current manager page to preserve its established payroll policy.
 function calculatePayroll(report) {
  const R=report;
@@ -48,15 +73,16 @@ function sched(e){let s=min(e.schedule_start),n=min(e.schedule_end);if(n<=s)n+=1
 function otTriggers(e,a){if(!a.check_out)return false;let trigger=min(e.schedule_end)+OT_TRIGGER_MIN,p=new Intl.DateTimeFormat('en-US',{timeZone:'America/Tegucigalpa',hour:'2-digit',minute:'2-digit',hour12:false}).formatToParts(new Date(a.check_out)),outMin=+p.find(x=>x.type==='hour').value*60+ +p.find(x=>x.type==='minute').value,outDate=new Date(a.check_out).toLocaleDateString('en-CA',{timeZone:'America/Tegucigalpa'});if(outDate!==a.work_date)outMin+=1440;return outMin>trigger}
 function otHoursFor(e,a){return (!a.otExcluded&&otTriggers(e,a))?OT_FLAT_HOURS:0}
 function otPayFor(e,a,hours){if(hours<=0)return 0;let ot=overtimeRate(e.id,a.work_date);if(ot>0)return ot*hours;let sal=salary(e.id,a.work_date);return sal/sched(e)*hours*1.25}
-function calc(e){let A=(R.attendance||[]).filter(a=>a.employee_id===e.id),pA=A.filter(a=>!a.excluded),done=pA.filter(a=>a.check_out),days=new Set(done.map(a=>a.work_date)).size,base=done.reduce((s,a)=>s+salary(e.id,a.work_date),0),hh=done.reduce((s,a)=>s+otHoursFor(e,a),0),he=done.reduce((s,a)=>s+otPayFor(e,a,otHoursFor(e,a)),0),incomplete=pA.filter(a=>!a.check_out),manualKeys=new Set((R.additions||[]).filter(a=>a.employee_id===e.id).map(a=>a.work_date)),manualDays=new Set(done.filter(a=>a.manual||manualKeys.has(a.work_date)).map(a=>a.work_date)),resolvedInc=incomplete.filter(a=>manualDays.has(a.work_date)).length,inc=incomplete.length-resolvedInc,ln=loan(e.id,R.endDate);return{days,base,he,loan:ln,total:Math.max(0,base+he-ln),hh,inc,resolvedInc,current:salary(e.id,R.endDate)}}
+function calc(e){let A=(R.attendance||[]).filter(a=>a.employee_id===e.id),pA=A.filter(a=>!a.excluded&&!a.employmentExcluded&&(!e.hire_date||a.work_date>=e.hire_date)&&(!e.employment_end_date||a.work_date<=e.employment_end_date)),done=pA.filter(a=>a.check_out),days=new Set(done.map(a=>a.work_date)).size,base=done.reduce((s,a)=>s+salary(e.id,a.work_date),0),hh=done.reduce((s,a)=>s+otHoursFor(e,a),0),he=done.reduce((s,a)=>s+otPayFor(e,a,otHoursFor(e,a)),0),incomplete=pA.filter(a=>!a.check_out),manualKeys=new Set((R.additions||[]).filter(a=>a.employee_id===e.id).map(a=>a.work_date)),manualDays=new Set(done.filter(a=>a.manual||manualKeys.has(a.work_date)).map(a=>a.work_date)),resolvedInc=incomplete.filter(a=>manualDays.has(a.work_date)).length,inc=incomplete.length-resolvedInc,ln=loan(e.id,R.endDate);return{days,base,he,loan:ln,total:Math.max(0,base+he-ln),hh,inc,resolvedInc,current:salary(e.id,R.endDate)}}
  const employeeTotals=(R.employees||[]).map(e=>({...calc(e),employee_id:e.id}));
- const issues=(R.historicalReview||[]).map(e=>({code:'INACTIVE_ATTENDANCE_REVIEW',employeeId:e.id,employeeName:e.name,message:'Hay asistencia de una persona inactiva en este período. El total aún no incluye su pago; revisa su fecha de salida antes de confirmar.'}));
+ const issues=(R.historicalReview||[]).map(e=>({code:'INACTIVE_ATTENDANCE_REVIEW',employeeId:e.id,employeeName:e.name,message:'Falta la fecha oficial de salida de una persona inactiva que podría pertenecer a este período. Su pago aún no está incluido; revisa sus fechas antes de confirmar.'}));
+ issues.push(...(R.employmentIssues||[]));
  for(const e of R.employees||[]) {
   const p=employeeTotals.find(x=>x.employee_id===e.id);
   if(!e.hire_date) issues.push({code:'MISSING_HIRE_DATE',employeeId:e.id,message:'Falta fecha de ingreso.'});
   if(p.inc) issues.push({code:'INCOMPLETE_ATTENDANCE',employeeId:e.id,count:p.inc,message:'Hay asistencia sin salida.'});
   if(p.loan>p.base+p.he) issues.push({code:'LOAN_EXCEEDS_GROSS',employeeId:e.id,message:'La deducción de préstamo supera el pago bruto.'});
-  for(const row of (R.attendance||[]).filter(a=>a.employee_id===e.id&&!a.excluded&&a.check_out)) {
+  for(const row of (R.attendance||[]).filter(a=>a.employee_id===e.id&&!a.excluded&&!a.employmentExcluded&&a.check_out)) {
    if(!(salary(e.id,row.work_date)>0)) issues.push({code:'MISSING_SALARY',employeeId:e.id,workDate:row.work_date,message:'Falta salario vigente para un día pagable.'});
   }
  }
@@ -99,7 +125,7 @@ async function confirmPayrollReport(sb,startDate,endDate,expectedFingerprint) {
 
 async function buildRawQuincenaReport(sb:any,startDate:string,endDate:string){
     const [{data:employees,error:e1},{data:attendance,error:e2},{data:extras,error:e3},{data:salaryRates,error:e4},{data:overtimeRates,error:e5},{data:loans,error:e6},{data:holidays,error:e7},{data:exclusions,error:e8},{data:additions,error:e9},{data:otExclusions,error:e10}]=await Promise.all([
-      sb.from('employees').select('id,employee_code,name,schedule_start,schedule_end,active,hire_date').order('name'),
+      sb.from('employees').select('id,employee_code,name,schedule_start,schedule_end,active,hire_date,employment_end_date').order('name'),
       sb.from('attendance_sessions').select('*').gte('work_date',startDate).lte('work_date',endDate).order('work_date'),
       sb.from('extra_sessions').select('*').gte('work_date',startDate).lte('work_date',endDate).order('work_date'),
       sb.from('employee_daily_salary_rates').select('employee_id,daily_salary,effective_from').lte('effective_from',endDate).order('effective_from'),
@@ -110,9 +136,10 @@ async function buildRawQuincenaReport(sb:any,startDate:string,endDate:string){
       sb.from('quincena_additions').select('employee_id,work_date,reason').gte('work_date',startDate).lte('work_date',endDate),
       sb.from('quincena_ot_exclusions').select('employee_id,work_date,reason').gte('work_date',startDate).lte('work_date',endDate)
     ]); if(e1||e2||e3||e4||e5||e6||e7||e8||e9||e10) throw (e1||e2||e3||e4||e5||e6||e7||e8||e9||e10);
-    const activeEmployees=(employees||[]).filter((e:any)=>e.active);
-    const periodEmployeeIds=new Set([...(attendance||[]),...(additions||[])].map((row:any)=>row.employee_id));
-    const historicalReview=(employees||[]).filter((e:any)=>!e.active&&periodEmployeeIds.has(e.id)).map((e:any)=>({id:e.id,name:e.name,employee_code:e.employee_code}));
+    const selected=selectEmploymentPeriod(employees,startDate,endDate);
+    const activeEmployees=selected.employees,historicalReview=selected.historicalReview;
+    const employmentIssues=employmentIssuesFor(employees,attendance,additions,exclusions);
+    const byId=new Map((employees||[]).map((e:any)=>[e.id,e]));
     const holidaySet=new Set((holidays||[]).map((h:any)=>h.date));
     const excludeKeys=new Set((exclusions||[]).map((x:any)=>x.employee_id+'|'+x.work_date));
     const additionKeys=new Set((additions||[]).map((x:any)=>x.employee_id+'|'+x.work_date));
@@ -126,7 +153,7 @@ async function buildRawQuincenaReport(sb:any,startDate:string,endDate:string){
         const ds=d.toISOString().slice(0,10); const dow=d.getUTCDay();
         const isWeekend=dow===0||dow===6; const isHoliday=holidaySet.has(ds);
         const key=emp.id+'|'+ds;
-        if(!realKeys.has(key)&&ds<=today&&emp.hire_date&&emp.hire_date<=ds){
+        if(!realKeys.has(key)&&ds<=today&&emp.hire_date&&withinEmployment(emp,ds)){
           if(isWeekend||isHoliday){
             synthetic.push({id:'auto-'+key,employee_id:emp.id,work_date:ds,check_in:ds+'T12:00:00Z',check_out:ds+'T18:00:00Z',synthetic:true,excluded:excludeKeys.has(key),otExcluded:otExcludeKeys.has(key)});
           }else if(additionKeys.has(key)){
@@ -136,9 +163,9 @@ async function buildRawQuincenaReport(sb:any,startDate:string,endDate:string){
         d.setUTCDate(d.getUTCDate()+1);
       }
     }
-    const attendanceOut=(attendance||[]).map((a:any)=>({...a,excluded:excludeKeys.has(a.employee_id+'|'+a.work_date),otExcluded:otExcludeKeys.has(a.employee_id+'|'+a.work_date)}));
+    const attendanceOut=(attendance||[]).map((a:any)=>({...a,employmentExcluded:byId.has(a.employee_id)?!withinEmployment(byId.get(a.employee_id),a.work_date):false,excluded:excludeKeys.has(a.employee_id+'|'+a.work_date),otExcluded:otExcludeKeys.has(a.employee_id+'|'+a.work_date)}));
     const extrasOut=(extras||[]).map((x:any)=>({...x,excluded:excludeKeys.has(x.employee_id+'|'+x.work_date)}));
-    return {ok:true,startDate,endDate,employees:activeEmployees,historicalReview,attendance:[...attendanceOut,...synthetic],extras:extrasOut,salaryRates,overtimeRates,loans,exclusions:exclusions||[],additions:additions||[],otExclusions:otExclusions||[]};
+    return {ok:true,startDate,endDate,employees:activeEmployees,historicalReview,employmentIssues,employmentVersion:EMPLOYMENT_VERSION,attendance:[...attendanceOut,...synthetic],extras:extrasOut,salaryRates,overtimeRates,loans,exclusions:exclusions||[],additions:additions||[],otExclusions:otExclusions||[]};
 }
 
 async function applyManagerChange(sb:any,action:string,payload:any){
@@ -168,13 +195,13 @@ Deno.serve(async req=>{
   if(action==='dashboard'){
     const date=dateHN();
     const [{data:employees,error:e1},{data:attendance,error:e2},{data:extras,error:e3},{data:overtimeRates,error:e4},{data:loans,error:e5}]=await Promise.all([
-      sb.from('employees').select('id,employee_code,name,schedule_start,schedule_end,active,hire_date').eq('active',true).order('name'),
+      sb.from('employees').select('id,employee_code,name,schedule_start,schedule_end,active,hire_date,employment_end_date').order('name'),
       sb.from('attendance_sessions').select('*').eq('work_date',date),
       sb.from('extra_sessions').select('*').eq('work_date',date),
       sb.from('employee_overtime_rates').select('employee_id,overtime_rate,effective_from').order('effective_from'),
       sb.from('employee_loans').select('employee_id,loan_amount,effective_from').order('effective_from')
     ]); if(e1||e2||e3||e4||e5) throw (e1||e2||e3||e4||e5);
-    return json({ok:true,date,employees,attendance,extras,overtimeRates,loans});
+    return json({ok:true,date,employees:(employees||[]).filter((e:any)=>e.active&&withinEmployment(e,date)),personnel:employees||[],attendance,extras,overtimeRates,loans});
   }
 
   if(action==='quincena_report'){
@@ -258,9 +285,15 @@ Deno.serve(async req=>{
   }
 
   if(action==='delete_employee'){
-    const employeeId=String(body.employeeId||'');
-    if(!employeeId)return json({error:'Empleado requerido.'},400);
-    return json(await applyManagerChange(sb,action,{employeeId}));
+    const employeeId=String(body.employeeId||''),endDate=String(body.endDate||'');
+    if(!employeeId||!validDate(endDate))return json({error:'Registra el último día oficial antes de desactivar. Actualiza la página si no ves el campo.'},400);
+    return json(await applyManagerChange(sb,action,{employeeId,endDate}));
+  }
+
+  if(action==='set_employment_end_date'){
+    const employeeId=String(body.employeeId||''),endDate=body.endDate?String(body.endDate):null;
+    if(!employeeId||(endDate!==null&&!validDate(endDate)))return json({error:'Empleado y fecha de salida válidos son requeridos.'},400);
+    return json(await applyManagerChange(sb,action,{employeeId,endDate}));
   }
 
   if(action==='add_employee'){
