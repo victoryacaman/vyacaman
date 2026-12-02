@@ -1,5 +1,4 @@
 -- Runs only in the isolated rehearsal schema; outer transaction rolls back.
-ALTER TABLE public.audit_log ADD COLUMN event_id uuid;
 INSERT INTO public.employees(id,employee_code,name,schedule_start,schedule_end,hire_date)
  VALUES('00000000-0000-0000-0000-000000000002','CLOCKTEST','Synthetic clock employee','06:00','12:00','1999-01-01');
 SET LOCAL ROLE service_role;

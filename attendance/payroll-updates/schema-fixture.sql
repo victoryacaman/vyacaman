@@ -6,7 +6,7 @@ CREATE ROLE authenticated;
 CREATE ROLE service_role BYPASSRLS;
 GRANT USAGE ON SCHEMA public TO anon,authenticated,service_role;
 CREATE TABLE public.employees(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),employee_code text,name text,schedule_start time,schedule_end time,active boolean DEFAULT true,hire_date date);
-CREATE TABLE public.audit_log(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,employee_id uuid,action text,actor text,metadata jsonb,occurred_at timestamptz DEFAULT now());
+CREATE TABLE public.audit_log(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,employee_id uuid,action text,event_id uuid,actor text NOT NULL DEFAULT 'employee',metadata jsonb NOT NULL DEFAULT '{}'::jsonb,occurred_at timestamptz DEFAULT now());
 CREATE TABLE public.attendance_sessions(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),employee_id uuid REFERENCES public.employees(id),work_date date,check_in timestamptz,check_out timestamptz,created_at timestamptz DEFAULT now());
 CREATE TABLE public.extra_sessions(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),employee_id uuid REFERENCES public.employees(id),work_date date,check_in timestamptz,check_out timestamptz,created_at timestamptz DEFAULT now());
 CREATE TABLE public.employee_daily_salary_rates(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),employee_id uuid REFERENCES public.employees(id),daily_salary numeric,effective_from date,created_at timestamptz DEFAULT now(),created_by text);

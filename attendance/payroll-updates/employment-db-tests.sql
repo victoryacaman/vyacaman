@@ -44,6 +44,14 @@ BEGIN
   PERFORM public.confirm_payroll_snapshot('2000-01-16','2000-01-31',jsonb_build_object('startDate','2000-01-16','endDate','2000-01-31','payrollVersion','comersa-v1-preserved','issues','[]'::jsonb,'employeeTotals','[{}]'::jsonb,'sourceFingerprint',public.payroll_source_fingerprint('2000-01-16','2000-01-31')));
   RAISE EXCEPTION 'Unversioned employment report accepted';
  EXCEPTION WHEN SQLSTATE 'P0001' THEN IF SQLERRM NOT LIKE 'El reporte requiere revisión%' THEN RAISE;END IF;END;
+ a=public.confirm_payroll_snapshot('2000-01-16','2000-01-31',jsonb_build_object('startDate','2000-01-16','endDate','2000-01-31','payrollVersion','comersa-v1-preserved','employmentVersion','employment-dates-v1','issues','[]'::jsonb,'employeeTotals','[{}]'::jsonb,'sourceFingerprint',public.payroll_source_fingerprint('2000-01-16','2000-01-31')));
+ IF (a->>'alreadyConfirmed')::boolean IS NOT FALSE OR a->'report'->>'employmentVersion' IS DISTINCT FROM 'employment-dates-v1' THEN RAISE EXCEPTION 'Versioned confirmation failed';END IF;
+ original=a->'report';
+ a=public.confirm_payroll_snapshot('2000-01-16','2000-01-31','{}'::jsonb);
+ IF (a->>'alreadyConfirmed')::boolean IS NOT TRUE OR a->'report' IS DISTINCT FROM original THEN RAISE EXCEPTION 'Repeated confirmation changed snapshot';END IF;
+ SELECT report INTO original FROM public.payroll_periods WHERE start_date='2000-01-01' AND end_date='2000-01-15';
+ a=public.confirm_payroll_snapshot('2000-01-01','2000-01-15','{}'::jsonb);
+ IF (a->>'alreadyConfirmed')::boolean IS NOT TRUE OR a->'report' IS DISTINCT FROM original THEN RAISE EXCEPTION 'Legacy confirmed snapshot changed';END IF;
 END;$employment$;
 SET LOCAL ROLE postgres;
 SELECT 'EMPLOYMENT_DATE_DATABASE_CHECKS_PASSED' AS result;
