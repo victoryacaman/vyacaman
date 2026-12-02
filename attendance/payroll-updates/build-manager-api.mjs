@@ -11,7 +11,14 @@ export function patchManager(source,support) {
  const retStart=block.indexOf('    return json({ok:true,startDate,endDate,employees');
  const retEnd=block.lastIndexOf(');');
  if(queryStart<0||retStart<0||retEnd<retStart)throw Error('Unexpected report shape');
- const raw=block.slice(queryStart,retStart)+'    return '+block.slice(retStart+'    return json('.length,retEnd)+';\n';
+ let raw=block.slice(queryStart,retStart)+'    return '+block.slice(retStart+'    return json('.length,retEnd)+';\n';
+ const employeeQuery="sb.from('employees').select('id,employee_code,name,schedule_start,schedule_end,active,hire_date').eq('active',true).order('name')";
+ if(!raw.includes(employeeQuery)||!raw.includes('for(const emp of employees||[])'))throw Error('Historical report baseline changed');
+ raw=raw.replace(employeeQuery,employeeQuery.replace(".eq('active',true)",''));
+ const eligibility=`    const activeEmployees=(employees||[]).filter((e:any)=>e.active);\n    const periodEmployeeIds=new Set([...(attendance||[]),...(additions||[])].map((row:any)=>row.employee_id));\n    const historicalReview=(employees||[]).filter((e:any)=>!e.active&&periodEmployeeIds.has(e.id)).map((e:any)=>({id:e.id,name:e.name,employee_code:e.employee_code}));\n`;
+ raw=raw.replace('    const holidaySet=',eligibility+'    const holidaySet=');
+ raw=raw.replace('for(const emp of employees||[])','for(const emp of activeEmployees)');
+ raw=raw.replace('endDate,employees,attendance:','endDate,employees:activeEmployees,historicalReview,attendance:');
  const loader='\nasync function buildRawQuincenaReport(sb:any,startDate:string,endDate:string){\n'+raw+'}\n';
  const reportBranch=block.slice(0,queryStart)+'    return json(await readPayrollReport(sb,startDate,endDate));\n  }\n\n';
  source=source.slice(0,qStart)+reportBranch+source.slice(qEnd);
