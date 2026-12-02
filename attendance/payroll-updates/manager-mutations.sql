@@ -2,7 +2,7 @@
 BEGIN;
 SET LOCAL lock_timeout='3s';
 SET LOCAL statement_timeout='30s';
-CREATE FUNCTION public.manager_apply_change(p_action text,p_data jsonb)
+CREATE OR REPLACE FUNCTION public.manager_apply_change(p_action text,p_data jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,public AS $body$
 DECLARE
  member uuid; employee public.employees%ROWTYPE; changed jsonb; response jsonb;
@@ -88,13 +88,18 @@ BEGIN
   UPDATE public.employees SET pin_salt=p_data->>'pin_salt',pin_hash=p_data->>'pin_hash' WHERE id=member RETURNING * INTO employee;
   audit_action='PIN_ACTUALIZADO';
  ELSIF p_action='add_employee' THEN
-  IF btrim(COALESCE(p_data->>'name',''))='' THEN RAISE EXCEPTION 'Nombre requerido.' USING ERRCODE='P0001'; END IF;
+  IF btrim(COALESCE(p_data->>'name',''))='' OR length(btrim(p_data->>'name'))>150 THEN RAISE EXCEPTION 'Nombre válido requerido.' USING ERRCODE='P0001'; END IF;
+  day=(p_data->>'hireDate')::date;
+  IF day IS NULL THEN RAISE EXCEPTION 'Fecha de ingreso requerida.' USING ERRCODE='P0001'; END IF;
+  IF COALESCE(p_data->>'start','') !~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' OR COALESCE(p_data->>'end','') !~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' OR p_data->>'start'=p_data->>'end' THEN
+   RAISE EXCEPTION 'Horario inválido.' USING ERRCODE='P0001';
+  END IF;
   SELECT COALESCE(max(NULLIF(regexp_replace(employee_code,'[^0-9]','','g'),'')::bigint),0)+1 INTO next_code FROM public.employees;
-  INSERT INTO public.employees(employee_code,name,pin_salt,pin_hash,schedule_start,schedule_end)
+  INSERT INTO public.employees(employee_code,name,pin_salt,pin_hash,schedule_start,schedule_end,hire_date)
    VALUES('E'||CASE WHEN next_code<1000 THEN lpad(next_code::text,3,'0') ELSE next_code::text END,btrim(p_data->>'name'),p_data->>'pin_salt',p_data->>'pin_hash',
-    COALESCE(NULLIF(p_data->>'start',''),'08:00')::time,COALESCE(NULLIF(p_data->>'end',''),'17:00')::time)
+    (p_data->>'start')::time,(p_data->>'end')::time,day)
    RETURNING * INTO employee;
-  member=employee.id;audit_action='EMPLEADO_CREADO';audit_metadata=jsonb_build_object('pin_assigned',true);
+  member=employee.id;audit_action='EMPLEADO_CREADO';audit_metadata=jsonb_build_object('pin_assigned',true,'hire_date',day,'schedule_start',employee.schedule_start,'schedule_end',employee.schedule_end);
  END IF;
 
  INSERT INTO public.audit_log(employee_id,action,actor,metadata) VALUES(member,audit_action,'manager',audit_metadata);

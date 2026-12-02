@@ -21,7 +21,7 @@ function fixture(){
  for(const match of html.matchAll(/<([a-z]+)[^>]*\bid="([^"]+)"[^>]*>/g))node(match[2],match[1].toUpperCase(),match[0].match(/\bclass="([^"]*)"/)?.[1]||'');
  nodes.get('month').value='2026-11';nodes.get('period').value='2';
  const context=createContext({console,document,Intl,Date,Number,Map,Set,AbortController,Response,window:{confirm:()=>true},setTimeout:(fn,ms)=>{const id=nextTimer++;timers.set(id,{fn,ms});return id},clearTimeout:id=>timers.delete(id),setInterval:(fn,ms)=>{intervals.push({fn,ms})},requestAnimationFrame:fn=>fn(),fetch:(_url,options)=>new Promise((resolve,reject)=>calls.push({body:JSON.parse(options.body),signal:options.signal,resolve:(data,status=200)=>resolve(new Response(JSON.stringify(data),{status})),reject})),...Object.fromEntries(nodes)});
- new Script(source+`;globalThis.ui={load,logout,quincena,req,refresh,csv,planilla,confirmQuincena,invalidateReport,updateControls,tab,state:()=>({R,pass,HIST,reportVersion,dashboardInFlight,changes:changes.size}),seed(r){pass='synthetic-manager';sessionReady=true;R=r;drawQ()},setPass(){pass='synthetic-manager'},setHistory(h){HIST=h},setTab(t){cur=t}};`).runInContext(context);
+ new Script(source+`;globalThis.ui={load,logout,quincena,req,addEmp,refresh,csv,planilla,confirmQuincena,invalidateReport,updateControls,tab,state:()=>({R,pass,HIST,reportVersion,dashboardInFlight,changes:changes.size}),seed(r){pass='synthetic-manager';sessionReady=true;R=r;drawQ()},setPass(){pass='synthetic-manager'},setHistory(h){HIST=h},setTab(t){cur=t}};`).runInContext(context);
  return {ui:context.ui,nodes,calls,timers,intervals,listeners,document};
 }
 async function check(name,test){await test();console.log('PASS '+name)}
@@ -91,4 +91,14 @@ await check('late write response cannot alter or unlock a new session request',a
  f.calls[0].resolve({ok:true});await assert.rejects(first,{name:'AbortError'});assert.equal(f.calls[1].signal.aborted,false);f.calls[1].resolve(dashboard);await current;
  assert.equal(f.ui.state().pass,'synthetic-manager');assert.equal(f.ui.state().R,null);
 });
-console.log('14 manager UI request/session regression cases passed; all data and requests are synthetic.');
+await check('new employee requires explicit hire date and different valid schedule times',async()=>{
+ const f=fixture();f.ui.setPass();f.nodes.get('newName').value='Synthetic new employee';f.nodes.get('newPin').value='2222';f.nodes.get('newStart').value='06:00';f.nodes.get('newEnd').value='12:00';
+ await f.ui.addEmp();assert.equal(f.calls.length,0);assert.match(f.nodes.get('employeeMsg').innerHTML,/fecha oficial de ingreso/);
+ f.nodes.get('newHireDate').value='2026-12-03';f.nodes.get('newEnd').value='06:00';await f.ui.addEmp();assert.equal(f.calls.length,0);assert.match(f.nodes.get('employeeMsg').innerHTML,/diferentes/);
+});
+await check('new employee sends the selected hire date in the creation request',async()=>{
+ const f=fixture();f.ui.setPass();for(const [id,value]of Object.entries({newName:'Synthetic new employee',newPin:'2222',newHireDate:'2026-12-03',newStart:'06:00',newEnd:'12:00'}))f.nodes.get(id).value=value;
+ const creating=f.ui.addEmp();assert.equal(f.calls.length,1);assert.equal(f.calls[0].body.hireDate,'2026-12-03');assert.equal(f.calls[0].body.start,'06:00');f.calls[0].resolve({ok:true});await creating;
+ assert.equal(f.nodes.get('newHireDate').value,'');assert.match(f.nodes.get('employeeMsg').innerHTML,/Configura su salario diario/);if(f.calls[1]){f.calls[1].resolve(dashboard);await new Promise(r=>setImmediate(r))}
+});
+console.log('16 manager UI request/session regression cases passed; all data and requests are synthetic.');

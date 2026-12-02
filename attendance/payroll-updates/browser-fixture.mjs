@@ -30,7 +30,7 @@ window.fetch=async(_url,options)=>{
 };
 const fixtureCreateURL=URL.createObjectURL.bind(URL);
 URL.createObjectURL=blob=>{blob.text().then(text=>document.getElementById('fixture-csv').textContent=text);return fixtureCreateURL(blob)};
-const fixtureAnchorClick=HTMLAnchorElement.prototype.click;HTMLAnchorElement.prototype.click=function(){if(this.download!=='emprenza-quincena.csv')return fixtureAnchorClick.call(this)};
+const fixtureAnchorClick=HTMLAnchorElement.prototype.click;HTMLAnchorElement.prototype.click=function(){if(!this.download.startsWith('emprenza-quincena-'))return fixtureAnchorClick.call(this)};
 window.open=()=>({document:{write(text){document.getElementById('fixture-planilla').textContent=text},close(){}},focus(){},print(){}});
 window.addEventListener('DOMContentLoaded',()=>{
  const box=document.createElement('section');box.style.cssText='padding:20px;border:2px dashed orange';

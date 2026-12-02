@@ -11,7 +11,7 @@ ALTER TABLE public.quincena_exclusions ADD UNIQUE(employee_id,work_date);
 ALTER TABLE public.quincena_additions ADD UNIQUE(employee_id,work_date);
 ALTER TABLE public.quincena_ot_exclusions ADD UNIQUE(employee_id,work_date);
 `;
-const sql=[read('schema-fixture.sql'),supplement,read('schema.sql'),read('manager-mutations.sql'),read('atomic-db-tests.sql')].map(strip).join('\n')
+const sql=[read('schema-fixture.sql'),supplement,read('schema.sql'),read('manager-mutations.sql'),read('atomic-db-tests.sql'),read('attendance-mutations.sql'),read('attendance-db-tests.sql')].map(strip).join('\n')
  .replace(/public\./g,schema+'.').replace(/SCHEMA public/g,'SCHEMA '+schema).replace(/search_path=pg_catalog,public/g,'search_path=pg_catalog,'+schema);
 if(/public\.|CREATE ROLE/.test(sql))throw Error('Rehearsal must not reference production schemas or create roles.');
 const output=process.argv[2];if(!output)throw Error('Pass the rehearsal output path.');
