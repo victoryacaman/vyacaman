@@ -41,6 +41,7 @@
 import { createElement as h, useState, useEffect, useCallback, useMemo, useRef, StrictMode } from 'https://esm.sh/react@19';
 import { createRoot } from 'https://esm.sh/react-dom@19/client';
 import htm from 'https://esm.sh/htm@3';
+import { createAttendanceFeed } from './attendance/feed-client.js';
 
 const html = htm.bind(h);
 
@@ -144,7 +145,8 @@ function useActivity() {
     setEntries(prev => [{ id: now.getTime() + '-' + Math.random().toString(36).slice(2, 7), t, msg }, ...prev].slice(0, 40));
   }, []);
   const clear = useCallback(() => setEntries([]), []);
-  return { logs: entries, push, clear };
+  const clearAttendance = useCallback(() => setEntries(prev => prev.filter(entry => !entry.msg.startsWith('ATTENDANCE ·'))), []);
+  return { logs: entries, push, clear, clearAttendance };
 }
 
 function useWeather(lat, lon, intervalMs = 10 * 60 * 1000) {
@@ -160,30 +162,29 @@ function useWeather(lat, lon, intervalMs = 10 * 60 * 1000) {
 }
 
 const ATTENDANCE_ACTION_LABELS = { clock_in: 'clocked in', clock_out: 'clocked out', extra_in: 'started overtime', extra_out: 'ended overtime' };
-function useAttendanceFeed(push, speak, intervalMs = 20000) {
-  const sinceRef = useRef(null);
+function useAttendanceFeed(push, speak, clearAttendance) {
+  const [state, setState] = useState({ status: 'locked', error: '' });
+  const controller = useRef(null);
   useEffect(() => {
-    let cancelled = false;
-    async function poll() {
-      try {
-        const url = sinceRef.current ? `${ATTENDANCE_FEED_URL}?since=${encodeURIComponent(sinceRef.current)}` : ATTENDANCE_FEED_URL;
-        const res = await fetch(url);
-        const data = await res.json();
-        if (cancelled || !data.ok) return;
-        sinceRef.current = data.since;
-        for (const ev of data.events) {
+    controller.current = createAttendanceFeed({
+      url: ATTENDANCE_FEED_URL,
+      onState: setState,
+      onLock: () => { clearAttendance(); window.speechSynthesis?.cancel(); },
+      onEvents: events => {
+        for (const ev of events) {
           const t = new Date(ev.time).toLocaleTimeString('es-HN', { timeZone: 'America/Tegucigalpa', hour: '2-digit', minute: '2-digit', second: '2-digit' });
-          const label = ATTENDANCE_ACTION_LABELS[ev.action] || ev.action;
-          push(`ATTENDANCE · ${ev.name} ${label} — ${t}`);
-          const tShort = new Date(ev.time).toLocaleTimeString('es-HN', { timeZone: 'America/Tegucigalpa', hour: '2-digit', minute: '2-digit' });
-          speak(`${ev.name} ${label} at ${tShort}`);
+          const label = ATTENDANCE_ACTION_LABELS[ev.action];
+          push('ATTENDANCE · ' + ev.name + ' ' + label + ' — ' + t);
+          const short = new Date(ev.time).toLocaleTimeString('es-HN', { timeZone: 'America/Tegucigalpa', hour: '2-digit', minute: '2-digit' });
+          speak(ev.name + ' ' + label + ' at ' + short);
         }
-      } catch (e) {}
-    }
-    poll();
-    const id = setInterval(poll, intervalMs);
-    return () => { cancelled = true; clearInterval(id); };
-  }, [push, speak, intervalMs]);
+      }
+    });
+    return () => { controller.current?.dispose(); controller.current = null; };
+  }, [push, speak, clearAttendance]);
+  const connect = useCallback(code => controller.current?.connect(code), []);
+  const disconnect = useCallback(() => controller.current?.disconnect(), []);
+  return { ...state, connect, disconnect };
 }
 
 function useCommFeed(intervalMs = 2 * 60 * 1000) {
@@ -590,7 +591,9 @@ function CityWatchConsole({ city, weather }) {
     </div>`;
 }
 
-function AttendanceConsole({ url, managerUrl }) {
+function AttendanceConsole({ url, managerUrl, feed }) {
+  const [managerCode, setManagerCode] = useState('');
+  const feedActive = feed.status === 'connected' || feed.status === 'reconnecting';
   const [view, setView] = useState('kiosk');
   const activeUrl = view === 'kiosk' ? url : managerUrl;
   const tabStyle = (on) => ({ cursor:'pointer', fontFamily:"'IBM Plex Mono',monospace", fontSize:9, letterSpacing:'.2em', padding:'6px 10px', border:'1px solid rgba(95,216,245,.4)', background: on ? 'rgba(95,216,245,.22)' : 'transparent', color: on ? '#eafdff' : '#9ff2ff' });
@@ -605,6 +608,17 @@ function AttendanceConsole({ url, managerUrl }) {
           </div>
         </div>
         <a href=${activeUrl} target="_blank" rel="noreferrer" style=${{ fontFamily:"'IBM Plex Mono',monospace", fontSize:9, letterSpacing:'.22em', color:'#9ff2ff', border:'1px solid rgba(95,216,245,.4)', padding:'4px 9px' }}>OPEN FULL SCREEN ↗</a>
+      </div>
+      <div role="region" aria-label="Notificaciones de asistencia" style=${{ padding:'10px 14px', borderBottom:'1px solid rgba(95,216,245,.24)', color:'#bfe9f8', fontSize:12 }}>
+        <strong>NOTIFICACIONES DE ASISTENCIA · ${feedActive ? 'CONECTADAS' : 'ACCESO DE GERENTE'}</strong>
+        ${feedActive ? html`<button onClick=${feed.disconnect} style=${{ marginLeft:12 }}>DESCONECTAR</button>` : html`
+          <form onSubmit=${event => { event.preventDefault(); const code = managerCode; setManagerCode(''); feed.connect(code); }} style=${{ display:'flex', gap:8, marginTop:8 }}>
+            <input type="password" aria-label="Código de gerente para notificaciones" autoComplete="off" value=${managerCode} onChange=${event => setManagerCode(event.target.value)} disabled=${feed.status === 'connecting'} placeholder="Código de gerente" style=${{ minWidth:0, padding:7 }} />
+            <button type="submit" disabled=${feed.status === 'connecting' || !managerCode}>${feed.status === 'connecting' ? 'CONECTANDO…' : 'CONECTAR'}</button>
+          </form>
+          <div style=${{ marginTop:6, opacity:.7 }}>Se requiere el código de gerente para recibir avisos de entradas y salidas. No se guarda al cerrar o recargar la página.</div>
+        `}
+        ${feed.error && html`<div role="alert" style=${{ marginTop:6, color:'#ffcf5f' }}>${feed.error}</div>`}
       </div>
       <iframe key=${view} title="Attendance Panel" src=${activeUrl} style=${{ flex:1, border:0, width:'100%', background:'#f6f7fb' }}></iframe>
     </div>`;
@@ -785,11 +799,11 @@ function Ticker({ text }) {
 function App() {
   const now = useClock();
   const { tasks, addTask, toggleTask, removeTask, openCount, doneCount, total } = useTasks();
-  const { logs, push, clear } = useActivity();
+  const { logs, push, clear, clearAttendance } = useActivity();
   const weather = useWeather(WEATHER_LAT, WEATHER_LON);
   const diag = useDiagnostics();
   const { on: voiceOn, toggle: toggleVoice, speak } = useVoice();
-  useAttendanceFeed(push, speak);
+  const attendanceFeed = useAttendanceFeed(push, speak, clearAttendance);
   const comm = useCommFeed();
   const patrol = usePatrolFeed();
 
@@ -798,8 +812,10 @@ function App() {
   const [locked, setLocked] = useState(false);
 
   const toggleLock = useCallback(() => {
-    setLocked(l => { push(!l ? 'LOCKDOWN · engaged — workstation sealed' : 'LOCKDOWN · released — workstation restored'); return !l; });
-  }, [push]);
+    if (!locked) attendanceFeed.disconnect();
+    setLocked(!locked);
+    push(!locked ? 'LOCKDOWN · engaged — workstation sealed' : 'LOCKDOWN · released — workstation restored');
+  }, [locked, push, attendanceFeed.disconnect]);
 
   const commLine = comm && comm.ok
     ? `${comm.unread} unread${comm.latest ? ' · latest: ' + comm.latest.from.replace(/<[^>]*>/, '').trim() : ''}`
@@ -874,7 +890,7 @@ function App() {
             ${module === 'PTL' && html`<${PatrolLogConsole} patrol=${patrol} />`}
             ${module === 'SYS' && html`<${DiagnosticsConsole} diag=${diag} />`}
             ${module === 'CTY' && html`<${CityWatchConsole} city=${WEATHER_CITY} weather=${weather} />`}
-            ${module === 'ATD' && html`<${AttendanceConsole} url=${ATTENDANCE_URL} managerUrl=${ATTENDANCE_MANAGER_URL} />`}
+            ${module === 'ATD' && html`<${AttendanceConsole} url=${ATTENDANCE_URL} managerUrl=${ATTENDANCE_MANAGER_URL} feed=${attendanceFeed} />`}
             ${module === 'ORC' && html`<${OracleConsole} speak=${speak} />`}
           </div>
 
