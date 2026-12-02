@@ -4,11 +4,13 @@ const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,
 const b64=(s:string)=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 const toB64=(a:ArrayBuffer)=>btoa(String.fromCharCode(...new Uint8Array(a)));
 async function pbkdf(value:string,salt:string){const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(value),'PBKDF2',false,['deriveBits']);const bits=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:b64(salt),iterations:200000},key,256);return toB64(bits)}
-async function pinAlreadyUsed(sb:any,pin:string,excludeId?:string){
- const {data:rows,error}=await sb.from('employees').select('id,pin_salt,pin_hash').eq('active',true); if(error) throw error;
- for(const row of rows||[]){ if(excludeId&&row.id===excludeId) continue; if((await pbkdf(pin,row.pin_salt))===row.pin_hash) return true; }
- return false;
+async function pinAssignmentState(sb:any,pin:string,excludeId?:string){
+ const {data:rows,error}=await sb.from('employees').select('id,pin_salt,pin_hash').eq('active',true);if(error)throw error;
+ const snapshot=(rows||[]).map((r:any)=>({id:r.id,pin_salt:r.pin_salt,pin_hash:r.pin_hash})).sort((a:any,b:any)=>a.id.localeCompare(b.id));
+ for(const row of snapshot){if(excludeId&&row.id===excludeId)continue;if((await pbkdf(pin,row.pin_salt))===row.pin_hash)return{used:true,snapshot};}
+ return{used:false,snapshot};
 }
+
 function dateHN(){return new Intl.DateTimeFormat('en-CA',{timeZone:'America/Tegucigalpa',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())}
 function validDate(s:string){return /^\d{4}-\d{2}-\d{2}$/.test(s)&&!Number.isNaN(Date.parse(s+'T00:00:00Z'))}
 function daysInclusive(a:string,b:string){return Math.floor((Date.parse(b+'T00:00:00Z')-Date.parse(a+'T00:00:00Z'))/86400000)+1}
@@ -139,6 +141,13 @@ async function buildRawQuincenaReport(sb:any,startDate:string,endDate:string){
     return {ok:true,startDate,endDate,employees:activeEmployees,historicalReview,attendance:[...attendanceOut,...synthetic],extras:extrasOut,salaryRates,overtimeRates,loans,exclusions:exclusions||[],additions:additions||[],otExclusions:otExclusions||[]};
 }
 
+async function applyManagerChange(sb:any,action:string,payload:any){
+ const {data,error}=await sb.rpc('manager_apply_change',{p_action:action,p_data:payload});
+ if(error)throw error;
+ if(!data?.ok)throw Error('Invalid manager mutation response');
+ return data;
+}
+
 Deno.serve(async req=>{
  if(req.method==='OPTIONS') return new Response('ok',{headers:cors});
  if(req.method!=='POST') return json({error:'Método no permitido'},405);
@@ -177,68 +186,33 @@ Deno.serve(async req=>{
   }
 
   if(action==='set_quincena_exclusion'){
-    const employeeId=String(body.employeeId||''), workDate=String(body.workDate||''), reason=body.reason?String(body.reason).slice(0,500):null;
-    if(!employeeId||!validDate(workDate)) return json({error:'Empleado y fecha válida son requeridos.'},400);
-    const {data:employee,error:eErr}=await sb.from('employees').select('id,name,employee_code').eq('id',employeeId).single();
-    if(eErr) throw eErr;
-    const {data,error}=await sb.from('quincena_exclusions')
-      .upsert({employee_id:employeeId,work_date:workDate,reason,created_by:'manager'},{onConflict:'employee_id,work_date'})
-      .select('employee_id,work_date,reason').single();
-    if(error) throw error;
-    await sb.from('audit_log').insert({employee_id:employeeId,action:'ASISTENCIA_EXCLUIDA',actor:'manager',metadata:{work_date:workDate,reason}});
-    return json({ok:true,employee,exclusion:data});
+    const employeeId=String(body.employeeId||''),workDate=String(body.workDate||''),reason=body.reason?String(body.reason).slice(0,500):null;
+    if(!employeeId||!validDate(workDate))return json({error:'Empleado y fecha válida son requeridos.'},400);
+    return json(await applyManagerChange(sb,action,{employeeId,workDate,reason}));
   }
 
   if(action==='clear_quincena_exclusion'){
-    const employeeId=String(body.employeeId||''), workDate=String(body.workDate||'');
-    if(!employeeId||!validDate(workDate)) return json({error:'Empleado y fecha válida son requeridos.'},400);
-    const {error}=await sb.from('quincena_exclusions').delete().eq('employee_id',employeeId).eq('work_date',workDate);
-    if(error) throw error;
-    await sb.from('audit_log').insert({employee_id:employeeId,action:'ASISTENCIA_EXCLUSION_REVERTIDA',actor:'manager',metadata:{work_date:workDate}});
-    return json({ok:true});
+    const employeeId=String(body.employeeId||''),workDate=String(body.workDate||''),reason=body.reason?String(body.reason).slice(0,500):null;
+    if(!employeeId||!validDate(workDate))return json({error:'Empleado y fecha válida son requeridos.'},400);
+    return json(await applyManagerChange(sb,action,{employeeId,workDate,reason}));
   }
 
   if(action==='set_quincena_addition'){
-    const employeeId=String(body.employeeId||''), workDate=String(body.workDate||''), reason=body.reason?String(body.reason).slice(0,500):null;
-    if(!employeeId||!validDate(workDate)) return json({error:'Empleado y fecha válida son requeridos.'},400);
-    const today=dateHN();
-    if(workDate>today) return json({error:'No se puede agregar un día futuro.'},400);
-    const {data:employee,error:eErr}=await sb.from('employees').select('id,name,employee_code,hire_date').eq('id',employeeId).single();
-    if(eErr) throw eErr;
-    if(!employee.hire_date||employee.hire_date>workDate){
-      return json({error:'Este empleado no tiene fecha de ingreso registrada, o la fecha es anterior a su ingreso.'},400);
-    }
-    const {data:realRows,error:rErr}=await sb.from('attendance_sessions').select('id').eq('employee_id',employeeId).eq('work_date',workDate).not('check_out','is',null);
-    if(rErr) throw rErr;
-    if(realRows&&realRows.length) return json({error:'Ya existe un registro real para esta fecha.'},400);
-    const {data,error}=await sb.from('quincena_additions')
-      .upsert({employee_id:employeeId,work_date:workDate,reason,created_by:'manager'},{onConflict:'employee_id,work_date'})
-      .select('employee_id,work_date,reason').single();
-    if(error) throw error;
-    await sb.from('audit_log').insert({employee_id:employeeId,action:'ASISTENCIA_AGREGADA',actor:'manager',metadata:{work_date:workDate,reason}});
-    return json({ok:true,employee,addition:data});
+    const employeeId=String(body.employeeId||''),workDate=String(body.workDate||''),reason=body.reason?String(body.reason).slice(0,500):null;
+    if(!employeeId||!validDate(workDate))return json({error:'Empleado y fecha válida son requeridos.'},400);
+    return json(await applyManagerChange(sb,action,{employeeId,workDate,reason}));
   }
 
   if(action==='set_ot_exclusion'){
-    const employeeId=String(body.employeeId||''), workDate=String(body.workDate||''), reason=body.reason?String(body.reason).slice(0,500):null;
-    if(!employeeId||!validDate(workDate)) return json({error:'Empleado y fecha válida son requeridos.'},400);
-    const {data:employee,error:eErr}=await sb.from('employees').select('id,name,employee_code').eq('id',employeeId).single();
-    if(eErr) throw eErr;
-    const {data,error}=await sb.from('quincena_ot_exclusions')
-      .upsert({employee_id:employeeId,work_date:workDate,reason,created_by:'manager'},{onConflict:'employee_id,work_date'})
-      .select('employee_id,work_date,reason').single();
-    if(error) throw error;
-    await sb.from('audit_log').insert({employee_id:employeeId,action:'HORA_EXTRA_EXCLUIDA',actor:'manager',metadata:{work_date:workDate,reason}});
-    return json({ok:true,employee,otExclusion:data});
+    const employeeId=String(body.employeeId||''),workDate=String(body.workDate||''),reason=body.reason?String(body.reason).slice(0,500):null;
+    if(!employeeId||!validDate(workDate))return json({error:'Empleado y fecha válida son requeridos.'},400);
+    return json(await applyManagerChange(sb,action,{employeeId,workDate,reason}));
   }
 
   if(action==='clear_ot_exclusion'){
-    const employeeId=String(body.employeeId||''), workDate=String(body.workDate||'');
-    if(!employeeId||!validDate(workDate)) return json({error:'Empleado y fecha válida son requeridos.'},400);
-    const {error}=await sb.from('quincena_ot_exclusions').delete().eq('employee_id',employeeId).eq('work_date',workDate);
-    if(error) throw error;
-    await sb.from('audit_log').insert({employee_id:employeeId,action:'HORA_EXTRA_EXCLUSION_REVERTIDA',actor:'manager',metadata:{work_date:workDate}});
-    return json({ok:true});
+    const employeeId=String(body.employeeId||''),workDate=String(body.workDate||''),reason=body.reason?String(body.reason).slice(0,500):null;
+    if(!employeeId||!validDate(workDate))return json({error:'Empleado y fecha válida son requeridos.'},400);
+    return json(await applyManagerChange(sb,action,{employeeId,workDate,reason}));
   }
 
   if(action==='confirm_quincena'){
@@ -260,94 +234,53 @@ Deno.serve(async req=>{
   }
 
   if(action==='set_daily_salary'){
-    const employeeId=String(body.employeeId||''), effectiveFrom=String(body.effectiveFrom||'');
-    const dailySalary=Number(body.dailySalary);
-    if(!employeeId||!validDate(effectiveFrom)||!Number.isFinite(dailySalary)||dailySalary<=0||dailySalary>1000000){
-      return json({error:'Empleado, salario diario mayor que cero y fecha efectiva son requeridos.'},400);
-    }
-    const {data:employee,error:eErr}=await sb.from('employees').select('id,name,employee_code').eq('id',employeeId).single();
-    if(eErr) throw eErr;
-    const {data,error}=await sb.from('employee_daily_salary_rates')
-      .upsert({employee_id:employeeId,daily_salary:dailySalary,effective_from:effectiveFrom,created_by:'manager'},{onConflict:'employee_id,effective_from'})
-      .select('employee_id,daily_salary,effective_from').single();
-    if(error) throw error;
-    await sb.from('audit_log').insert({employee_id:employeeId,action:'SALARIO_DIARIO_ACTUALIZADO',actor:'manager',metadata:{daily_salary:dailySalary,effective_from:effectiveFrom}});
-    return json({ok:true,employee,salaryRate:data});
+    const employeeId=String(body.employeeId||''),effectiveFrom=String(body.effectiveFrom||''),amount=Number(body.dailySalary);
+    if(!employeeId||!validDate(effectiveFrom)||!Number.isFinite(amount)||amount<=0||amount>1000000)return json({error:'Empleado, monto y fecha efectiva válidos son requeridos.'},400);
+    return json(await applyManagerChange(sb,action,{employeeId,effectiveFrom,amount}));
   }
 
   if(action==='set_overtime_rate'){
-    const employeeId=String(body.employeeId||''), effectiveFrom=String(body.effectiveFrom||'');
-    const overtimeRate=Number(body.overtimeRate);
-    if(!employeeId||!validDate(effectiveFrom)||!Number.isFinite(overtimeRate)||overtimeRate<=0||overtimeRate>1000000){
-      return json({error:'Empleado, valor de hora extra mayor que cero y fecha efectiva son requeridos.'},400);
-    }
-    const {data:employee,error:eErr}=await sb.from('employees').select('id,name,employee_code').eq('id',employeeId).single();
-    if(eErr) throw eErr;
-    const {data,error}=await sb.from('employee_overtime_rates')
-      .upsert({employee_id:employeeId,overtime_rate:overtimeRate,effective_from:effectiveFrom,created_by:'manager'},{onConflict:'employee_id,effective_from'})
-      .select('employee_id,overtime_rate,effective_from').single();
-    if(error) throw error;
-    await sb.from('audit_log').insert({employee_id:employeeId,action:'VALOR_HORA_EXTRA_ACTUALIZADO',actor:'manager',metadata:{overtime_rate:overtimeRate,effective_from:effectiveFrom}});
-    return json({ok:true,employee,overtimeRate:data});
+    const employeeId=String(body.employeeId||''),effectiveFrom=String(body.effectiveFrom||''),amount=Number(body.overtimeRate);
+    if(!employeeId||!validDate(effectiveFrom)||!Number.isFinite(amount)||amount<=0||amount>1000000)return json({error:'Empleado, monto y fecha efectiva válidos son requeridos.'},400);
+    return json(await applyManagerChange(sb,action,{employeeId,effectiveFrom,amount}));
   }
 
   if(action==='set_loan_amount'){
-    const employeeId=String(body.employeeId||''), effectiveFrom=String(body.effectiveFrom||'');
-    const loanAmount=Number(body.loanAmount);
-    if(!employeeId||!validDate(effectiveFrom)||!Number.isFinite(loanAmount)||loanAmount<0||loanAmount>1000000){
-      return json({error:'Empleado, monto de préstamo válido (0 o mayor) y fecha efectiva son requeridos.'},400);
-    }
-    const {data:employee,error:eErr}=await sb.from('employees').select('id,name,employee_code').eq('id',employeeId).single();
-    if(eErr) throw eErr;
-    const {data,error}=await sb.from('employee_loans')
-      .upsert({employee_id:employeeId,loan_amount:loanAmount,effective_from:effectiveFrom,created_by:'manager'},{onConflict:'employee_id,effective_from'})
-      .select('employee_id,loan_amount,effective_from').single();
-    if(error) throw error;
-    await sb.from('audit_log').insert({employee_id:employeeId,action:'PRESTAMO_ACTUALIZADO',actor:'manager',metadata:{loan_amount:loanAmount,effective_from:effectiveFrom}});
-    return json({ok:true,employee,loan:data});
+    const employeeId=String(body.employeeId||''),effectiveFrom=String(body.effectiveFrom||''),amount=Number(body.loanAmount);
+    if(!employeeId||!validDate(effectiveFrom)||!Number.isFinite(amount)||amount<0||amount>1000000)return json({error:'Empleado, monto y fecha efectiva válidos son requeridos.'},400);
+    return json(await applyManagerChange(sb,action,{employeeId,effectiveFrom,amount}));
   }
 
   if(action==='set_hire_date'){
-    const employeeId=String(body.employeeId||''), hireDate=String(body.hireDate||'');
-    if(!employeeId||!validDate(hireDate)){
-      return json({error:'Empleado y fecha de ingreso válida son requeridos.'},400);
-    }
-    const {data:employee,error}=await sb.from('employees').update({hire_date:hireDate}).eq('id',employeeId)
-      .select('id,name,employee_code,hire_date').single();
-    if(error) throw error;
-    await sb.from('audit_log').insert({employee_id:employeeId,action:'FECHA_INGRESO_ACTUALIZADA',actor:'manager',metadata:{hire_date:hireDate}});
-    return json({ok:true,employee,hireDate:employee.hire_date});
+    const employeeId=String(body.employeeId||''),hireDate=String(body.hireDate||'');
+    if(!employeeId||!validDate(hireDate))return json({error:'Empleado y fecha de ingreso válida son requeridos.'},400);
+    return json(await applyManagerChange(sb,action,{employeeId,hireDate}));
   }
 
   if(action==='delete_employee'){
     const employeeId=String(body.employeeId||'');
-    const {data,error}=await sb.from('employees').update({active:false}).eq('id',employeeId).select('id,name').single(); if(error) throw error;
-    await sb.from('audit_log').insert({employee_id:data.id,action:'EMPLEADO_DESACTIVADO',actor:'manager'});
-    return json({ok:true,employee:data});
+    if(!employeeId)return json({error:'Empleado requerido.'},400);
+    return json(await applyManagerChange(sb,action,{employeeId}));
   }
 
   if(action==='add_employee'){
-    const name=String(body.name||'').trim(), pin=String(body.pin||''), start=String(body.start||'08:00'), end=String(body.end||'17:00');
-    if(!name||!/^\d{4,6}$/.test(pin)) return json({error:'Nombre y PIN de 4–6 dígitos requeridos'},400);
-    if(await pinAlreadyUsed(sb,pin)) return json({error:'Ese PIN ya está asignado a otro empleado.'},409);
-    const saltBytes=crypto.getRandomValues(new Uint8Array(16)); const salt=btoa(String.fromCharCode(...saltBytes)); const hash=await pbkdf(pin,salt);
-    const {data:codes,error:cErr}=await sb.from('employees').select('employee_code'); if(cErr) throw cErr;
-    let maxCode=0; for(const r of codes||[]){const n=Number(String(r.employee_code||'').replace(/\D/g,'')); if(Number.isFinite(n)) maxCode=Math.max(maxCode,n)}
-    const code='E'+String(maxCode+1).padStart(3,'0');
-    const {data,error}=await sb.from('employees').insert({employee_code:code,name,pin_salt:salt,pin_hash:hash,schedule_start:start,schedule_end:end}).select('id,employee_code,name,schedule_start,schedule_end').single(); if(error) throw error;
-    await sb.from('audit_log').insert({employee_id:data.id,action:'EMPLEADO_CREADO',actor:'manager',metadata:{pin_assigned:true}});
-    return json({ok:true,employee:data,pinAssigned:pin});
+    const name=String(body.name||'').trim(),pin=String(body.pin||''),start=String(body.start||'08:00'),end=String(body.end||'17:00');
+    if(!name||!/^\d{4,6}$/.test(pin))return json({error:'Nombre y PIN de 4–6 dígitos requeridos'},400);
+    const state=await pinAssignmentState(sb,pin);
+    if(state.used)return json({error:'Ese PIN ya está asignado a otro empleado.'},409);
+    const salt=btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))),hash=await pbkdf(pin,salt);
+    const data=await applyManagerChange(sb,action,{name,start,end,pin_salt:salt,pin_hash:hash,pinSnapshot:state.snapshot});
+    return json({...data,pinAssigned:pin});
   }
 
   if(action==='change_pin'){
-    const employeeId=String(body.employeeId||''), pin=String(body.pin||'');
-    if(!employeeId||!/^\d{4,6}$/.test(pin)) return json({error:'Selecciona un empleado e ingresa un PIN de 4–6 dígitos.'},400);
-    const {data:employee,error:eErr}=await sb.from('employees').select('id,name').eq('id',employeeId).eq('active',true).single(); if(eErr) throw eErr;
-    if(await pinAlreadyUsed(sb,pin,employeeId)) return json({error:'Ese PIN ya está asignado a otro empleado.'},409);
-    const saltBytes=crypto.getRandomValues(new Uint8Array(16)); const salt=btoa(String.fromCharCode(...saltBytes)); const hash=await pbkdf(pin,salt);
-    const {error}=await sb.from('employees').update({pin_salt:salt,pin_hash:hash}).eq('id',employeeId); if(error) throw error;
-    await sb.from('audit_log').insert({employee_id:employeeId,action:'PIN_ACTUALIZADO',actor:'manager'});
-    return json({ok:true,employee:{id:employee.id,name:employee.name},pinAssigned:pin});
+    const employeeId=String(body.employeeId||''),pin=String(body.pin||'');
+    if(!employeeId||!/^\d{4,6}$/.test(pin))return json({error:'Selecciona un empleado e ingresa un PIN de 4–6 dígitos.'},400);
+    const state=await pinAssignmentState(sb,pin,employeeId);
+    if(state.used)return json({error:'Ese PIN ya está asignado a otro empleado.'},409);
+    const salt=btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))),hash=await pbkdf(pin,salt);
+    const data=await applyManagerChange(sb,action,{employeeId,pin_salt:salt,pin_hash:hash,pinSnapshot:state.snapshot});
+    return json({...data,pinAssigned:pin});
   }
 
   return json({error:'Acción inválida'},400);
