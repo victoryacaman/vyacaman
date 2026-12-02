@@ -33,4 +33,5 @@ jobs:
         run: |
           node attendance/payroll-updates/tests.mjs
           node attendance/payroll-updates/backend-tests.mjs supabase/functions/manager-api/index.ts
+          node attendance/payroll-updates/mutation-tests.mjs supabase/functions/manager-api/index.ts
           node attendance/payroll-updates/feed-tests.mjs
