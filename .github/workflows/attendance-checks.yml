@@ -1,0 +1,33 @@
+name: Attendance checks
+on:
+  pull_request:
+    paths:
+      - 'index.html'
+      - 'attendance/**'
+      - 'supabase/functions/**'
+      - '.github/workflows/attendance-checks.yml'
+  push:
+    branches:
+      - 'claude/batcomputer-dashboard-rv4nx5'
+      - 'codex/**'
+    paths:
+      - 'index.html'
+      - 'attendance/**'
+      - 'supabase/functions/**'
+      - '.github/workflows/attendance-checks.yml'
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Payroll and feed regression checks
+        run: |
+          node attendance/payroll-updates/tests.mjs
+          node attendance/payroll-updates/backend-tests.mjs supabase/functions/manager-api/index.ts
+          node attendance/payroll-updates/feed-tests.mjs
