@@ -31,7 +31,8 @@ async function isRateLimited(sb:any,fn:string,ip:string,max:number):Promise<bool
   return (count||0)>=max;
 }
 async function logAttempt(sb:any,fn:string,ip:string,success:boolean){
-  await sb.from('auth_attempts').insert({function_name:fn,ip,success});
+  const {error}=await sb.from('auth_attempts').insert({function_name:fn,ip,success});
+  if(error)throw error;
   if(Math.random()<0.05){
     await sb.from('auth_attempts').delete().lt('created_at',new Date(Date.now()-24*3600000).toISOString());
   }

@@ -40,3 +40,7 @@ jobs:
           node attendance/payroll-updates/kiosk-tests.mjs
           node attendance/payroll-updates/attendance-backend-tests.mjs
           node attendance/payroll-updates/employment-tests.mjs
+          node attendance/payroll-updates/manager-auth-tests.mjs
+          node --check attendance/payroll-updates/build-atomic-manager.mjs
+          node --check attendance/payroll-updates/build-employment-manager.mjs
+          node attendance/payroll-updates/build-atomic-rehearsal.mjs /tmp/comersa-employment-rehearsal.sql

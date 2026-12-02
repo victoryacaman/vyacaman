@@ -1,3 +1,8 @@
+DO $test_scope$ BEGIN
+ IF (SELECT n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.oid='public.employees'::regclass)='public' THEN
+  RAISE EXCEPTION 'Synthetic tests must run only in the generated isolated rehearsal schema.';
+ END IF;
+END;$test_scope$;
 -- Isolated rollback-only fixture. Never run assertions against actual employees.
 SET LOCAL ROLE postgres;
 INSERT INTO public.employees(id,employee_code,name,schedule_start,schedule_end,hire_date)

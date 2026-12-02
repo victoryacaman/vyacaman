@@ -3,6 +3,7 @@ import{resolve,dirname}from'node:path';
 import{fileURLToPath}from'node:url';
 export function patchEmploymentManager(source,policy,support){
  if(source.includes("const EMPLOYMENT_VERSION="))throw Error('Employment update already present');
+ source=source.replace("  await sb.from('auth_attempts').insert({function_name:fn,ip,success});","  const {error}=await sb.from('auth_attempts').insert({function_name:fn,ip,success});\n  if(error)throw error;");
  const start=source.indexOf("// Copied from the current manager page"),end=source.indexOf("async function buildRawQuincenaReport");
  if(start<0||end<start)throw Error('Unexpected payroll source');
  source=source.slice(0,start)+policy+"\n"+support+"\n"+source.slice(end);
