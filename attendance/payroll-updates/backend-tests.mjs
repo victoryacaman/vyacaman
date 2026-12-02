@@ -62,6 +62,11 @@ assert.equal((await request('dashboard',{},'wrong')).status,401);
 assert.equal((await request('unknown')).status,400);
 const range={startDate:'2026-11-16',endDate:'2026-11-30'};
 const report=await request('quincena_report',range);assert.equal(report.status,200);assert.equal(report.body.summary.totalDays,5);assert.equal(report.body.summary.totalPay,2200);
+// Attendance from inactive staff must remain visible as an approval blocker.
+const former={...employee,id:'00000000-0000-0000-0000-000000000002',employee_code:'TEST-OLD',name:'Synthetic former employee',active:false};
+tables.employees.push(former);tables.attendance_sessions.push({id:'former-row',employee_id:former.id,work_date:'2026-11-24',check_in:'2026-11-24T12:00:00Z',check_out:'2026-11-24T18:00:00Z'});
+const historicalReview=await request('quincena_report',range);assert.equal(historicalReview.body.employees.length,1);assert.equal(historicalReview.body.summary.totalPay,2200);assert.equal(historicalReview.body.historicalReview[0].id,former.id);assert.ok(historicalReview.body.issues.some(x=>x.code==='INACTIVE_ATTENDANCE_REVIEW'));assert.equal((await request('confirm_quincena',{...range,expectedFingerprint:'stable'})).status,409);assert.equal(rpcCalls,0);
+tables.employees.pop();tables.attendance_sessions.pop();
 // Exercise the original raw-report loader together with manual-resolution validation.
 const missingRow={id:'synthetic-missing',employee_id:employee.id,work_date:'2026-11-25',check_in:'2026-11-25T12:00:00Z',check_out:null};
 tables.attendance_sessions.push(missingRow);

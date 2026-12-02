@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {Script} from 'node:vm';
+import {stripTypeScriptTypes} from 'node:module';
 import {patchManager} from './build-manager-api.mjs';
 const support=readFileSync(new URL('./payroll-support.js',import.meta.url),'utf8');
 const frontend=readFileSync(new URL('../gerente/index.html',import.meta.url),'utf8');
@@ -34,6 +35,7 @@ check('missing salary is flagged',()=>{let r=make();r.salaryRates=[];assert.ok(c
 check('missing hire date is flagged',()=>{let r=make();r.employees[0].hire_date=null;assert.ok(calc(r).issues.some(x=>x.code==='MISSING_HIRE_DATE'))});
 check('salary applies by work date',()=>{let r=make();r.salaryRates.push({employee_id:'e1',effective_from:'2026-11-24',daily_salary:450});assert.equal(calc(r).employeeTotals[0].base,450)});
 check('legacy extras do not affect pay',()=>{let r=make();r.extras=[{employee_id:'e1',check_in:'2026-11-16T00:00:00Z',check_out:null}];assert.equal(calc(r).summary.totalPay,600)});
+check('inactive attendance review blocks confirmation without changing active totals',()=>{let r=make();r.historicalReview=[{id:'inactive',name:'Synthetic former employee'}];let result=calc(r);assert.equal(result.summary.totalPay,600);assert.equal(result.issues[0].code,'INACTIVE_ATTENDANCE_REVIEW');assert.equal(result.issues[0].employeeName,'Synthetic former employee')});
 check('input report is not mutated',()=>{let r=make(),s=JSON.stringify(r);calc(r);assert.equal(JSON.stringify(r),s)});
 function mock({stored=null,fingerprints=['same','same']}={}){
  let calls=[],i=0,chain={select(){return this},eq(){return this},async maybeSingle(){return{data:stored,error:null}}};
@@ -58,10 +60,10 @@ const cellSource=source.slice(source.indexOf('function csvSafeCell('),source.ind
 const safe=new Function(cellSource+';return csvSafeCell;')();
 assert.equal(safe('=1+1'),"'=1+1");assert.equal(safe('  @x'),"'  @x");assert.equal(safe(100),'100');
 
-const patchFixture="sb.from('manager_access');\nDeno.serve(async req=>{\nconst body={};const action='';const sb={};\n  if(action==='quincena_report'){\n    const startDate=String(body.startDate||''),endDate=String(body.endDate||'');\n    const [{data:employees,error:e1}]=await Promise.all([]);\n    return json({ok:true,startDate,endDate,employees,attendance:[],salaryRates:[],overtimeRates:[],loans:[]});\n  }\n  if(action==='set_quincena_exclusion'){}\n  if(action==='confirm_quincena'){\n    const employeeCount=Number(body.employeeCount)||0;\n    return json({ok:true});\n  }\n  if(action==='get_audit_log'){}\ntry{}catch(e){console.error(e);return json({error:'Error del servidor'},500)}\n});";
+const patchFixture="sb.from('manager_access');\nDeno.serve(async req=>{\nconst body={};const action='';const sb={};\n  if(action==='quincena_report'){\n    const startDate=String(body.startDate||''),endDate=String(body.endDate||'');\n    const [{data:employees,error:e1}]=await Promise.all([sb.from('employees').select('id,employee_code,name,schedule_start,schedule_end,active,hire_date').eq('active',true).order('name')]);\n    const holidaySet=new Set();\n    for(const emp of employees||[]){}\n    return json({ok:true,startDate,endDate,employees,attendance:[],salaryRates:[],overtimeRates:[],loans:[]});\n  }\n  if(action==='set_quincena_exclusion'){}\n  if(action==='confirm_quincena'){\n    const employeeCount=Number(body.employeeCount)||0;\n    return json({ok:true});\n  }\n  if(action==='get_audit_log'){}\ntry{}catch(e){console.error(e);return json({error:'Error del servidor'},500)}\n});";
 const candidate=patchManager(patchFixture,support);
 assert.ok(candidate.includes('body.expectedFingerprint'));
 assert.ok(!candidate.includes('const employeeCount=Number(body.employeeCount)'));
-new Script(candidate.replace(/sb:any|startDate:string|endDate:string/g,x=>x.split(':')[0]).split('(e as any)').join('e'));
+new Script(stripTypeScriptTypes(candidate,{mode:'strip'}));
 console.log(count+' payroll cases + frontend syntax/export checks passed. Database and browser integration checks are separate.');
 

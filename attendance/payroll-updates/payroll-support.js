@@ -11,7 +11,7 @@ function otHoursFor(e,a){return (!a.otExcluded&&otTriggers(e,a))?OT_FLAT_HOURS:0
 function otPayFor(e,a,hours){if(hours<=0)return 0;let ot=overtimeRate(e.id,a.work_date);if(ot>0)return ot*hours;let sal=salary(e.id,a.work_date);return sal/sched(e)*hours*1.25}
 function calc(e){let A=(R.attendance||[]).filter(a=>a.employee_id===e.id),pA=A.filter(a=>!a.excluded),done=pA.filter(a=>a.check_out),days=new Set(done.map(a=>a.work_date)).size,base=done.reduce((s,a)=>s+salary(e.id,a.work_date),0),hh=done.reduce((s,a)=>s+otHoursFor(e,a),0),he=done.reduce((s,a)=>s+otPayFor(e,a,otHoursFor(e,a)),0),incomplete=pA.filter(a=>!a.check_out),manualKeys=new Set((R.additions||[]).filter(a=>a.employee_id===e.id).map(a=>a.work_date)),manualDays=new Set(done.filter(a=>a.manual||manualKeys.has(a.work_date)).map(a=>a.work_date)),resolvedInc=incomplete.filter(a=>manualDays.has(a.work_date)).length,inc=incomplete.length-resolvedInc,ln=loan(e.id,R.endDate);return{days,base,he,loan:ln,total:Math.max(0,base+he-ln),hh,inc,resolvedInc,current:salary(e.id,R.endDate)}}
  const employeeTotals=(R.employees||[]).map(e=>({...calc(e),employee_id:e.id}));
- const issues=[];
+ const issues=(R.historicalReview||[]).map(e=>({code:'INACTIVE_ATTENDANCE_REVIEW',employeeId:e.id,employeeName:e.name,message:'Hay asistencia de una persona inactiva en este período. El total aún no incluye su pago; revisa su fecha de salida antes de confirmar.'}));
  for(const e of R.employees||[]) {
   const p=employeeTotals.find(x=>x.employee_id===e.id);
   if(!e.hire_date) issues.push({code:'MISSING_HIRE_DATE',employeeId:e.id,message:'Falta fecha de ingreso.'});
