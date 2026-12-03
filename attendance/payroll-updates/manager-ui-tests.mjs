@@ -107,4 +107,28 @@ await check('personnel filter exposes former staff without adding them to daily 
 await check('deactivation cannot guess an official last day',async()=>{
  const f=fixture();f.ui.setPass();f.ui.seedPersonnel([{...employee,active:true}]);await f.ui.del(employee.id);assert.equal(f.calls.length,0);assert.match(f.nodes.get('employeeMsg').innerHTML,/último día oficial/);
 });
-console.log('18 manager UI request/session regression cases passed; all data and requests are synthetic.');
+await check('review disclosure groups repeated explanations and keeps employee identities and dated issues',async()=>{
+ const f=fixture(),r=report();
+ r.historicalReview=[{id:'former-1',employee_code:'OLD1',name:'Mismo nombre'},{id:'former-2',employee_code:'OLD2',name:'Mismo nombre'}];
+ r.issues=[
+  {code:'INACTIVE_ATTENDANCE_REVIEW',employeeId:'former-1',message:'Fecha oficial pendiente.'},
+  {code:'INACTIVE_ATTENDANCE_REVIEW',employeeId:'former-2',message:'Fecha oficial pendiente.'},
+  {code:'LOAN_EXCEEDS_GROSS',employeeId:employee.id,message:'Deducción mayor al pago bruto.'},
+  {code:'MISSING_SALARY',employeeId:'unlisted',employeeName:'<img src=x>',workDate:'2026-11-24',message:'<script>synthetic</script>'}
+ ];
+ f.ui.seed(r);const html=f.nodes.get('reportMsg').innerHTML;
+ assert.match(html,/<details id="payrollReviews" class="payroll-reviews"><summary>/);
+ assert.match(html,/Revisiones pendientes/);assert.match(html,/review-count">4</);
+ assert.equal(html.split('Fecha oficial pendiente.').length-1,1);
+ for(const text of ['OLD1','OLD2','Fechas de salida pendientes','Deducciones mayores al pago bruto','24/11/2026'])assert.ok(html.includes(text));
+ assert.equal(html.split('Mismo nombre').length-1,2);
+ assert.ok(!html.includes('<script>'));assert.ok(!html.includes('<img src=x>'));assert.match(html,/&lt;script&gt;/);assert.match(html,/&lt;img src=x&gt;/);
+});
+await check('collapsed reviews still block confirmation and clear when the selected report changes',async()=>{
+ const f=fixture(),r=report();r.issues=[{code:'MISSING_HIRE_DATE',employeeId:employee.id,message:'Fecha pendiente.'}];f.ui.seed(r);
+ assert.equal(f.nodes.get('confirmPayroll').disabled,true);await f.ui.confirmQuincena();assert.equal(f.calls.length,0);
+ assert.match(f.nodes.get('reportMsg').innerHTML,/Revisiones pendientes/);
+ f.ui.invalidateReport();assert.ok(!f.nodes.get('reportMsg').innerHTML.includes('payrollReviews'));
+ f.ui.seed(report());assert.equal(f.nodes.get('reportMsg').innerHTML,'');assert.equal(f.nodes.get('confirmPayroll').disabled,false);
+});
+console.log('20 manager UI request/session regression cases passed; all data and requests are synthetic.');
