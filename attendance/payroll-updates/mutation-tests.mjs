@@ -24,7 +24,7 @@ async function request(action,fields={},passcode='synthetic-manager'){const resu
 const common={employeeId:employee.id,workDate:'2000-01-04',reason:'Synthetic reason',effectiveFrom:'2000-01-01'};
 for(const [action,fields]of[
  ['set_daily_salary',{dailySalary:400}],['set_overtime_rate',{overtimeRate:300}],['set_loan_amount',{loanAmount:0}],
- ['set_hire_date',{hireDate:'1999-01-01'}],['delete_employee',{}],['set_quincena_exclusion',{}],['clear_quincena_exclusion',{}],
+ ['set_hire_date',{hireDate:'1999-01-01'}],['delete_employee',{endDate:'2000-01-01'}],['set_employment_end_date',{endDate:'2000-01-01'}],['set_quincena_exclusion',{}],['clear_quincena_exclusion',{}],
  ['set_quincena_addition',{}],['set_ot_exclusion',{}],['clear_ot_exclusion',{}],['add_employee',{name:'Synthetic new employee',pin:'2222',start:'06:00',end:'12:00',hireDate:'2000-01-01'}],['change_pin',{pin:'2222'}]
 ]){
  calls=[];const result=await request(action,{...common,...fields});assert.equal(result.status,200,action);assert.equal(calls.length,1,action+' uses one transaction RPC');assert.equal(calls[0].p_action,action);
@@ -38,11 +38,13 @@ const validNew={name:'Synthetic new employee',pin:'2222',start:'06:00',end:'12:0
 for(const fields of [{hireDate:''},{hireDate:'2026-02-30'},{start:'25:00'},{end:'06:00'},{name:'x'.repeat(151)}]){
  assert.equal((await request('add_employee',{...validNew,...fields})).status,400);assert.equal(calls.length,0);
 }
+assert.equal((await request('delete_employee',common)).status,400);assert.equal(calls.length,0);
+assert.equal((await request('set_employment_end_date',{...common,endDate:'2026-02-30'})).status,400);assert.equal(calls.length,0);
 assert.equal((await request('set_hire_date',{...common,hireDate:'2026-02-30'})).status,400);assert.equal(calls.length,0);
 assert.equal((await request('set_daily_salary',{...common,dailySalary:100,effectiveFrom:'2026-02-30'})).status,400);assert.equal(calls.length,0);
 assert.equal((await request('set_daily_salary',{...common,dailySalary:0})).status,400);assert.equal(calls.length,0);
 assert.equal((await request('set_loan_amount',{...common,loanAmount:-1})).status,400);assert.equal(calls.length,0);
-assert.equal((await request('delete_employee',common,'wrong')).status,401);assert.equal(calls.length,0);
+assert.equal((await request('delete_employee',{...common,endDate:'2000-01-01'},'wrong')).status,401);assert.equal(calls.length,0);
 forcedError={code:'P0001',message:'Synthetic transaction rejected'};
 const rejected=await request('set_loan_amount',{...common,loanAmount:100});assert.equal(rejected.status,409);assert.equal(calls.length,1);assert.equal(rejected.body.error,forcedError.message);
 console.log('PASS duplicate PIN, invalid inputs, authentication, and transaction rejection checks. PostgreSQL rollback tests are separate.');

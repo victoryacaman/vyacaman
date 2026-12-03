@@ -21,6 +21,18 @@ jobs:
   regression:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: synthetic-ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -39,3 +51,15 @@ jobs:
           node attendance/payroll-updates/export-tests.mjs
           node attendance/payroll-updates/kiosk-tests.mjs
           node attendance/payroll-updates/attendance-backend-tests.mjs
+          node attendance/payroll-updates/employment-tests.mjs
+          node attendance/payroll-updates/manager-auth-tests.mjs
+          node --check attendance/payroll-updates/build-atomic-manager.mjs
+          node --check attendance/payroll-updates/build-employment-manager.mjs
+          node attendance/payroll-updates/build-atomic-rehearsal.mjs /tmp/comersa-employment-rehearsal.sql
+      - name: Isolated PostgreSQL transaction checks
+        env:
+          PGPASSWORD: synthetic-ci-only
+        run: |
+          psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;'
+          psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -f /tmp/comersa-employment-rehearsal.sql
+          test "$(psql -h 127.0.0.1 -U postgres -d postgres -Atc "SELECT count(*) FROM pg_namespace WHERE nspname='comersa_mutation_test_20261202'")" = "0"

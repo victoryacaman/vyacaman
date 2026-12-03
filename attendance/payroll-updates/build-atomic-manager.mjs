@@ -1,3 +1,4 @@
+import {patchEmploymentManager} from './build-employment-manager.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
@@ -72,7 +73,8 @@ export function patchAtomicManager(source) {
  return data;
 }
 `;
-  return source.replace('Deno.serve(', helper + '\nDeno.serve(');
+  const root=new URL('.',import.meta.url),policy=readFileSync(new URL('employment-policy.js',root),'utf8').replace(/export \{[^}]+\};?\s*$/,'');
+  return patchEmploymentManager(source.replace('Deno.serve(',helper+'\nDeno.serve('),policy,readFileSync(new URL('payroll-support.js',root),'utf8'));
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [input, output] = process.argv.slice(2);
