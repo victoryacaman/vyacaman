@@ -8,7 +8,7 @@ DECLARE
  member uuid; employee public.employees%ROWTYPE; changed jsonb; response jsonb;
  audit_action text; audit_metadata jsonb='{}'::jsonb; amount numeric; day date;
  target_table text; value_column text; response_key text; reason text; next_code bigint;
- pin_state jsonb;
+ pin_state jsonb; hours_val numeric;
 BEGIN
  IF jsonb_typeof(p_data) IS DISTINCT FROM 'object' OR p_action IS NULL OR p_action NOT IN
  ('set_daily_salary','set_overtime_rate','set_loan_amount','set_hire_date','set_employment_end_date','delete_employee','add_employee','change_pin',
@@ -69,6 +69,15 @@ BEGIN
   IF p_action IN ('clear_quincena_exclusion','clear_ot_exclusion') THEN
    EXECUTE format('DELETE FROM public.%I WHERE employee_id=$1 AND work_date=$2',target_table) USING member,day;
    audit_metadata=jsonb_build_object('work_date',day);
+  ELSIF p_action='set_ot_exclusion' THEN
+   -- NULL hours keeps the legacy meaning (force to zero); a number overrides to exactly that many hours.
+   hours_val=NULLIF(p_data->>'hours','')::numeric;
+   IF hours_val IS NOT NULL AND (hours_val<0 OR hours_val>24) THEN
+    RAISE EXCEPTION 'Horas inválidas.' USING ERRCODE='P0001';
+   END IF;
+   EXECUTE format('INSERT INTO public.%I(employee_id,work_date,reason,hours,created_by) VALUES($1,$2,$3,$4,''manager'') ON CONFLICT(employee_id,work_date) DO UPDATE SET reason=EXCLUDED.reason,hours=EXCLUDED.hours,created_by=''manager'' RETURNING jsonb_build_object(''employee_id'',employee_id,''work_date'',work_date,''reason'',reason,''hours'',hours)',target_table)
+    INTO changed USING member,day,reason,hours_val;
+   audit_metadata=jsonb_build_object('work_date',day,'reason',reason,'hours',hours_val);
   ELSE
    EXECUTE format('INSERT INTO public.%I(employee_id,work_date,reason,created_by) VALUES($1,$2,$3,''manager'') ON CONFLICT(employee_id,work_date) DO UPDATE SET reason=EXCLUDED.reason,created_by=''manager'' RETURNING jsonb_build_object(''employee_id'',employee_id,''work_date'',work_date,''reason'',reason)',target_table)
     INTO changed USING member,day,reason;

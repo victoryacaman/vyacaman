@@ -72,7 +72,7 @@ function loan(id,date){let r=(R?.loans||[]).filter(x=>x.employee_id===id&&x.effe
 function overtimeRate(id,date){let r=(R?.overtimeRates||[]).filter(x=>x.employee_id===id&&x.effective_from<=date).sort((a,b)=>a.effective_from.localeCompare(b.effective_from));return r.length?+r[r.length-1].overtime_rate:0}
 function sched(e){let s=min(e.schedule_start),n=min(e.schedule_end);if(n<=s)n+=1440;return Math.max(.25,(n-s)/60)}const OT_TRIGGER_MIN=240,OT_FLAT_HOURS=1;
 function otTriggers(e,a){if(!a.check_out)return false;let trigger=min(e.schedule_end)+OT_TRIGGER_MIN,p=new Intl.DateTimeFormat('en-US',{timeZone:'America/Tegucigalpa',hour:'2-digit',minute:'2-digit',hour12:false}).formatToParts(new Date(a.check_out)),outMin=+p.find(x=>x.type==='hour').value*60+ +p.find(x=>x.type==='minute').value,outDate=new Date(a.check_out).toLocaleDateString('en-CA',{timeZone:'America/Tegucigalpa'});if(outDate!==a.work_date)outMin+=1440;return outMin>trigger}
-function otHoursFor(e,a){return (!a.otExcluded&&otTriggers(e,a))?OT_FLAT_HOURS:0}
+function otHoursFor(e,a){return a.otOverrideHours!=null?a.otOverrideHours:(otTriggers(e,a)?OT_FLAT_HOURS:0)}
 function otPayFor(e,a,hours){if(hours<=0)return 0;let ot=overtimeRate(e.id,a.work_date);if(ot>0)return ot*hours;let sal=salary(e.id,a.work_date);return sal/sched(e)*hours*1.25}
 function calc(e){let A=(R.attendance||[]).filter(a=>a.employee_id===e.id),pA=A.filter(a=>!a.excluded&&!a.employmentExcluded&&(!e.hire_date||a.work_date>=e.hire_date)&&(!e.employment_end_date||a.work_date<=e.employment_end_date)),done=pA.filter(a=>a.check_out),days=new Set(done.map(a=>a.work_date)).size,base=done.reduce((s,a)=>s+salary(e.id,a.work_date),0),hh=done.reduce((s,a)=>s+otHoursFor(e,a),0),he=done.reduce((s,a)=>s+otPayFor(e,a,otHoursFor(e,a)),0),incomplete=pA.filter(a=>!a.check_out),manualKeys=new Set((R.additions||[]).filter(a=>a.employee_id===e.id).map(a=>a.work_date)),manualDays=new Set(done.filter(a=>a.manual||manualKeys.has(a.work_date)).map(a=>a.work_date)),resolvedInc=incomplete.filter(a=>manualDays.has(a.work_date)).length,inc=incomplete.length-resolvedInc,ln=loan(e.id,R.endDate);return{days,base,he,loan:ln,total:Math.max(0,base+he-ln),hh,inc,resolvedInc,current:salary(e.id,R.endDate)}}
  const employeeTotals=(R.employees||[]).map(e=>({...calc(e),employee_id:e.id}));
@@ -135,7 +135,7 @@ async function buildRawQuincenaReport(sb:any,startDate:string,endDate:string){
       sb.from('honduras_holidays').select('date').gte('date',startDate).lte('date',endDate),
       sb.from('quincena_exclusions').select('employee_id,work_date,reason').gte('work_date',startDate).lte('work_date',endDate),
       sb.from('quincena_additions').select('employee_id,work_date,reason').gte('work_date',startDate).lte('work_date',endDate),
-      sb.from('quincena_ot_exclusions').select('employee_id,work_date,reason').gte('work_date',startDate).lte('work_date',endDate)
+      sb.from('quincena_ot_exclusions').select('employee_id,work_date,reason,hours').gte('work_date',startDate).lte('work_date',endDate)
     ]); if(e1||e2||e3||e4||e5||e6||e7||e8||e9||e10) throw (e1||e2||e3||e4||e5||e6||e7||e8||e9||e10);
     const selected=selectEmploymentPeriod(employees,startDate,endDate);
     const activeEmployees=selected.employees,historicalReview=selected.historicalReview;
@@ -144,7 +144,9 @@ async function buildRawQuincenaReport(sb:any,startDate:string,endDate:string){
     const holidaySet=new Set((holidays||[]).map((h:any)=>h.date));
     const excludeKeys=new Set((exclusions||[]).map((x:any)=>x.employee_id+'|'+x.work_date));
     const additionKeys=new Set((additions||[]).map((x:any)=>x.employee_id+'|'+x.work_date));
-    const otExcludeKeys=new Set((otExclusions||[]).map((x:any)=>x.employee_id+'|'+x.work_date));
+    // null stored hours = force to zero (legacy exclude); a number = override to exactly that many hours.
+    const otOverrideMap=new Map((otExclusions||[]).map((x:any)=>[x.employee_id+'|'+x.work_date,x.hours==null?0:Number(x.hours)]));
+    const otOverrideFor=(key:string)=>otOverrideMap.has(key)?otOverrideMap.get(key):null;
     const today=dateHN();
     const realKeys=new Set((attendance||[]).filter((a:any)=>a.check_out).map((a:any)=>a.employee_id+'|'+a.work_date));
     const synthetic:any[]=[];
@@ -156,15 +158,15 @@ async function buildRawQuincenaReport(sb:any,startDate:string,endDate:string){
         const key=emp.id+'|'+ds;
         if(!realKeys.has(key)&&ds<=today&&emp.hire_date&&withinEmployment(emp,ds)){
           if(isWeekend||isHoliday){
-            synthetic.push({id:'auto-'+key,employee_id:emp.id,work_date:ds,check_in:ds+'T12:00:00Z',check_out:ds+'T18:00:00Z',synthetic:true,excluded:excludeKeys.has(key),otExcluded:otExcludeKeys.has(key)});
+            synthetic.push({id:'auto-'+key,employee_id:emp.id,work_date:ds,check_in:ds+'T12:00:00Z',check_out:ds+'T18:00:00Z',synthetic:true,excluded:excludeKeys.has(key),otOverrideHours:otOverrideFor(key)});
           }else if(additionKeys.has(key)){
-            synthetic.push({id:'manual-'+key,employee_id:emp.id,work_date:ds,check_in:ds+'T12:00:00Z',check_out:ds+'T18:00:00Z',manual:true,excluded:excludeKeys.has(key),otExcluded:otExcludeKeys.has(key)});
+            synthetic.push({id:'manual-'+key,employee_id:emp.id,work_date:ds,check_in:ds+'T12:00:00Z',check_out:ds+'T18:00:00Z',manual:true,excluded:excludeKeys.has(key),otOverrideHours:otOverrideFor(key)});
           }
         }
         d.setUTCDate(d.getUTCDate()+1);
       }
     }
-    const attendanceOut=(attendance||[]).map((a:any)=>({...a,employmentExcluded:byId.has(a.employee_id)?!withinEmployment(byId.get(a.employee_id),a.work_date):false,excluded:excludeKeys.has(a.employee_id+'|'+a.work_date),otExcluded:otExcludeKeys.has(a.employee_id+'|'+a.work_date)}));
+    const attendanceOut=(attendance||[]).map((a:any)=>({...a,employmentExcluded:byId.has(a.employee_id)?!withinEmployment(byId.get(a.employee_id),a.work_date):false,excluded:excludeKeys.has(a.employee_id+'|'+a.work_date),otOverrideHours:otOverrideFor(a.employee_id+'|'+a.work_date)}));
     const extrasOut=(extras||[]).map((x:any)=>({...x,excluded:excludeKeys.has(x.employee_id+'|'+x.work_date)}));
     return {ok:true,startDate,endDate,employees:activeEmployees,historicalReview,employmentIssues,employmentVersion:EMPLOYMENT_VERSION,attendance:[...attendanceOut,...synthetic],extras:extrasOut,salaryRates,overtimeRates,loans,exclusions:exclusions||[],additions:additions||[],otExclusions:otExclusions||[]};
 }
@@ -234,7 +236,10 @@ Deno.serve(async req=>{
   if(action==='set_ot_exclusion'){
     const employeeId=String(body.employeeId||''),workDate=String(body.workDate||''),reason=body.reason?String(body.reason).slice(0,500):null;
     if(!employeeId||!validDate(workDate))return json({error:'Empleado y fecha válida son requeridos.'},400);
-    return json(await applyManagerChange(sb,action,{employeeId,workDate,reason}));
+    const hasHours=body.hours!==undefined&&body.hours!==null&&body.hours!=='';
+    const hours=hasHours?Number(body.hours):null;
+    if(hasHours&&(!Number.isFinite(hours)||hours<0||hours>24))return json({error:'Las horas extra deben estar entre 0 y 24.'},400);
+    return json(await applyManagerChange(sb,action,{employeeId,workDate,reason,hours}));
   }
 
   if(action==='clear_ot_exclusion'){
